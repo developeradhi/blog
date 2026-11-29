@@ -21,8 +21,11 @@
     "next-mdx-remote": "^6.0.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "react-markdown": "^10.1.0",
+    "recharts": "^3.11.3",
     "rehype-pretty-code": "^0.14.5",
     "remark": "^15.0.1",
+    "remark-gfm": "^4.0.1",
     "remark-html": "^16.0.1",
     "shiki": "^4.4.3"
   },
