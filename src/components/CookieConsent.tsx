@@ -1,22 +1,26 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 
 export default function CookieConsent() {
+  const pathname = usePathname();
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
+    if (pathname === '/nexus' || pathname?.startsWith('/nexus/')) return;
     const consent = localStorage.getItem('site_preferences');
     if (!consent) {
       setTimeout(() => setIsVisible(true), 2000);
     }
-  }, []);
+  }, [pathname]);
 
   const accept = () => {
     localStorage.setItem('site_preferences', 'accepted');
     setIsVisible(false);
   };
 
+  if (pathname === '/nexus' || pathname?.startsWith('/nexus/')) return null;
   if (!isVisible) return null;
 
   return (
