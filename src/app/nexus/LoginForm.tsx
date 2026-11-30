@@ -1,240 +1,241 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { Shield, KeyRound, Mail, ScanLine, ArrowRight, Loader2, AlertCircle } from "lucide-react";
 
-const RATE_LIMIT_KEY = "nexus_login_attempts";
-const MAX_ATTEMPTS = 5;
-const LOCKOUT_MINUTES = 15;
-
-function getRateLimitState(): { attempts: number; lockedUntil: number } {
-  try {
-    const raw = localStorage.getItem(RATE_LIMIT_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return { attempts: 0, lockedUntil: 0 };
-}
-
-function setRateLimitState(state: { attempts: number; lockedUntil: number }) {
-  localStorage.setItem(RATE_LIMIT_KEY, JSON.stringify(state));
-}
-
-function resetRateLimit() {
-  localStorage.removeItem(RATE_LIMIT_KEY);
-}
-
-export default function LoginForm({ onLoginSuccess }: { onLoginSuccess?: () => void }) {
+export default function LoginForm({
+  onAuthComplete,
+}: {
+  onAuthComplete?: (session: any) => void;
+}) {
+  const [step, setStep] = useState<"credentials" | "2fa">("credentials");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mfaCode, setMfaCode] = useState("");
-  const [requireMFA, setRequireMFA] = useState(false);
   const [factorId, setFactorId] = useState("");
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
-  const [lockoutSeconds, setLockoutSeconds] = useState(0);
+  const [error, setError] = useState("");
 
-  // Countdown timer for lockout
-  useEffect(() => {
-    const { lockedUntil } = getRateLimitState();
-    if (lockedUntil > Date.now()) {
-      const tick = () => {
-        const remaining = Math.ceil((lockedUntil - Date.now()) / 1000);
-        if (remaining <= 0) {
-          setLockoutSeconds(0);
-          resetRateLimit();
-        } else {
-          setLockoutSeconds(remaining);
-          setTimeout(tick, 1000);
-        }
-      };
-      tick();
-    }
-  }, []);
-
-  const isLockedOut = lockoutSeconds > 0;
-
-  const handleLogin = async (e: React.FormEvent) => {
+  const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLockedOut) return;
-
-    // Rate limit check
-    const state = getRateLimitState();
-    if (state.lockedUntil > Date.now()) {
-      setLockoutSeconds(Math.ceil((state.lockedUntil - Date.now()) / 1000));
-      setMessage(`Too many attempts. Try again in ${LOCKOUT_MINUTES} minutes.`);
-      return;
-    }
-
+    setError("");
     setLoading(true);
-    setMessage("");
 
-    if (requireMFA) {
-      // Atomic MFA Verification step
-      const { data, error } = await supabase.auth.mfa.challengeAndVerify({
-        factorId,
-        code: mfaCode.trim(),
+    try {
+      const cleanEmail = email.trim();
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
       });
 
-      if (error) {
-        setMessage("Invalid 2FA code. Please verify the code in your authenticator app.");
+      if (signInError) {
+        setError(signInError.message || "Invalid email or password.");
         setLoading(false);
         return;
       }
 
-      // Success: refresh session to elevate assurance level to AAL2
-      resetRateLimit();
-      await supabase.auth.refreshSession();
-      if (onLoginSuccess) {
-        onLoginSuccess();
+      if (!data.session) {
+        setError("Unable to initialize session. Please check your credentials.");
+        setLoading(false);
+        return;
+      }
+
+      // Check MFA Status
+      const { data: factors } = await supabase.auth.mfa.listFactors();
+      const verifiedTotp = factors?.totp?.filter((f: any) => f.status === "verified") || [];
+      const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+
+      if (verifiedTotp.length > 0 && aalData?.currentLevel !== "aal2") {
+        // Step up to 2FA challenge
+        setFactorId(verifiedTotp[0].id);
+        setStep("2fa");
+        setLoading(false);
+        return;
+      }
+
+      // No 2FA required or already at AAL2 -> Enter Dashboard
+      if (onAuthComplete) {
+        onAuthComplete(data.session);
+      }
+    } catch (err: any) {
+      setError(err.message || "An unexpected error occurred during login.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handle2FAVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = mfaCode.replace(/\D/g, "");
+    if (cleanCode.length !== 6) {
+      setError("Please enter a valid 6-digit authenticator code.");
+      return;
+    }
+
+    setError("");
+    setLoading(true);
+
+    try {
+      const { error: verifyError } = await supabase.auth.mfa.challengeAndVerify({
+        factorId,
+        code: cleanCode,
+      });
+
+      if (verifyError) {
+        setError("Invalid 2FA code: " + verifyError.message);
+        setLoading(false);
+        return;
+      }
+
+      // Verification successful: fetch updated AAL2 session
+      const { data: { session } } = await supabase.auth.getSession();
+      if (onAuthComplete) {
+        onAuthComplete(session);
       } else {
         window.location.reload();
       }
+    } catch (err: any) {
+      setError(err.message || "Failed to verify authenticator token.");
+    } finally {
       setLoading(false);
-      return;
     }
-
-    // Primary authentication
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-
-    if (error) {
-      const newAttempts = state.attempts + 1;
-      if (newAttempts >= MAX_ATTEMPTS) {
-        const lockedUntil = Date.now() + LOCKOUT_MINUTES * 60 * 1000;
-        setRateLimitState({ attempts: newAttempts, lockedUntil });
-        setLockoutSeconds(LOCKOUT_MINUTES * 60);
-        setMessage(`Too many failed attempts. Locked for ${LOCKOUT_MINUTES} minutes.`);
-      } else {
-        setRateLimitState({ attempts: newAttempts, lockedUntil: 0 });
-        setMessage(`Invalid credentials. ${MAX_ATTEMPTS - newAttempts} attempt(s) remaining.`);
-      }
-      setLoading(false);
-      return;
-    }
-
-    // Reset rate limit on primary password success
-    resetRateLimit();
-
-    // Check if user has enrolled 2FA factors
-    const { data: factors } = await supabase.auth.mfa.listFactors();
-    const verifiedTotp = factors?.totp?.filter((f: any) => f.status === 'verified') || [];
-
-    const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-
-    if (verifiedTotp.length > 0 && aalData?.currentLevel !== 'aal2') {
-      // 2FA challenge required
-      setRequireMFA(true);
-      setFactorId(verifiedTotp[0].id);
-      setLoading(false);
-      return;
-    }
-
-    // Direct login if no 2FA is required or already verified
-    if (onLoginSuccess) {
-      onLoginSuccess();
-    } else {
-      window.location.reload();
-    }
-    setLoading(false);
   };
 
-  const lockoutMinutes = Math.floor(lockoutSeconds / 60);
-  const lockoutSecs = lockoutSeconds % 60;
-
   return (
-    <div className="flex flex-col items-center justify-center min-h-[70vh] gap-6 px-4">
-      <div className="w-full max-w-sm">
-        <div className="flex flex-col items-center gap-2 mb-8">
-          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mb-2">
-            <svg className="w-6 h-6 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-            </svg>
+    <div className="flex flex-col items-center justify-center min-h-[75vh] px-4">
+      <div className="w-full max-w-sm bg-zinc-900/60 border border-white/10 rounded-2xl p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
+        <div className="flex flex-col items-center mb-6">
+          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mb-3 text-emerald-400">
+            <Shield size={24} />
           </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">NEXUS Admin</h1>
-          <p className="text-sm text-neutral-500">Secure access only</p>
+          <h1 className="text-xl font-bold text-white tracking-tight">Nexus OS Admin</h1>
+          <p className="text-xs text-zinc-500 mt-0.5">Secure authentication gateway</p>
         </div>
 
-        {isLockedOut ? (
-          <div className="p-6 rounded-xl bg-red-500/10 border border-red-500/30 text-center">
-            <p className="text-red-400 font-bold text-lg mb-1">Account Locked</p>
-            <p className="text-red-300 text-sm mb-3">Too many failed attempts.</p>
-            <p className="text-white font-mono text-2xl">
-              {String(lockoutMinutes).padStart(2, "0")}:{String(lockoutSecs).padStart(2, "0")}
-            </p>
-            <p className="text-neutral-500 text-xs mt-2">Try again after the timer expires.</p>
+        {error && (
+          <div className="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2">
+            <AlertCircle size={15} className="flex-shrink-0" />
+            <span>{error}</span>
           </div>
-        ) : (
-          <form onSubmit={handleLogin} className="flex flex-col gap-4">
-            <input
-              type="email"
-              placeholder="Admin Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={requireMFA || loading}
-              className="bg-neutral-900 border border-neutral-800 rounded-lg p-3 text-white focus:border-emerald-500 outline-none disabled:opacity-50 w-full"
-              required
-              autoComplete="email"
-            />
-            <input
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={requireMFA || loading}
-              className="bg-neutral-900 border border-neutral-800 rounded-lg p-3 text-white focus:border-emerald-500 outline-none disabled:opacity-50 w-full"
-              required
-              autoComplete="current-password"
-            />
+        )}
 
-            {requireMFA && (
-              <div className="flex flex-col gap-2 mt-2 p-4 border border-emerald-500/30 bg-emerald-500/10 rounded-lg">
-                <label className="text-xs text-emerald-400 font-bold uppercase tracking-wide">
-                  Two-Factor Authentication
-                </label>
-                <p className="text-xs text-neutral-400">
-                  Enter the 6-digit code from your authenticator app.
-                </p>
+        {step === "credentials" && (
+          <form onSubmit={handlePasswordLogin} className="space-y-4">
+            <div>
+              <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                Administrator Email
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={16} />
                 <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="000000"
-                  value={mfaCode}
-                  onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
-                  className="bg-neutral-900 border border-neutral-800 rounded-lg p-3 text-white text-center text-xl font-mono tracking-widest focus:border-emerald-500 outline-none"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="admin@domain.com"
+                  className="w-full bg-zinc-950 border border-white/10 rounded-lg py-2.5 pl-9 pr-3 text-sm text-white focus:outline-none focus:border-emerald-500 transition-colors"
                   required
+                  autoComplete="email"
                   autoFocus
-                  autoComplete="one-time-code"
                 />
               </div>
-            )}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                Security Password
+              </label>
+              <div className="relative">
+                <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={16} />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="w-full bg-zinc-950 border border-white/10 rounded-lg py-2.5 pl-9 pr-3 text-sm text-white focus:outline-none focus:border-emerald-500 transition-colors"
+                  required
+                  autoComplete="current-password"
+                />
+              </div>
+            </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="bg-emerald-500 text-black font-bold py-3 rounded-lg hover:bg-emerald-400 transition-colors mt-2 disabled:opacity-50 w-full"
+              className="w-full mt-2 bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-2.5 rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              {loading ? "Authenticating..." : requireMFA ? "Verify 2FA Code" : "Sign In"}
+              {loading ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>Verifying...</span>
+                </>
+              ) : (
+                <>
+                  <span>Sign In</span>
+                  <ArrowRight size={16} />
+                </>
+              )}
+            </button>
+          </form>
+        )}
+
+        {step === "2fa" && (
+          <form onSubmit={handle2FAVerify} className="space-y-4">
+            <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-3 text-center">
+              <span className="text-xs font-semibold text-emerald-400 flex items-center justify-center gap-1.5">
+                <Shield size={14} /> Second Factor Challenge
+              </span>
+              <p className="text-[11px] text-zinc-400 mt-1">
+                Enter the 6-digit code from your authenticator app.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5 text-center">
+                Security Token
+              </label>
+              <div className="relative">
+                <ScanLine className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={16} />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))}
+                  placeholder="000000"
+                  className="w-full bg-zinc-950 border border-white/10 rounded-lg py-2.5 pl-9 pr-3 text-center text-white font-mono tracking-widest text-lg focus:outline-none focus:border-emerald-500 transition-colors"
+                  required
+                  autoFocus
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || mfaCode.length !== 6}
+              className="w-full mt-2 bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-2.5 rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {loading ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>Authenticating 2FA...</span>
+                </>
+              ) : (
+                <span>Verify & Open Nexus</span>
+              )}
             </button>
 
-            {requireMFA && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRequireMFA(false);
-                  setMfaCode("");
-                  setMessage("");
-                }}
-                className="text-xs text-neutral-500 hover:text-neutral-300 text-center mt-1"
-              >
-                Back to Password Login
-              </button>
-            )}
-
-            {message && (
-              <p className={`text-sm text-center mt-1 ${message.includes("Invalid") || message.includes("Too many") ? "text-red-400" : "text-emerald-400"}`}>
-                {message}
-              </p>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setStep("credentials");
+                setMfaCode("");
+                setError("");
+              }}
+              className="w-full text-xs text-zinc-500 hover:text-zinc-300 text-center pt-2 transition-colors"
+            >
+              Back to Password Sign In
+            </button>
           </form>
         )}
       </div>
