@@ -1,7 +1,6 @@
 import { getPostData, getSortedPostsData } from "@/lib/posts";
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import LinkedInComments from "@/components/LinkedInComments";
+import PostViewerClient from "@/components/PostViewerClient";
 
 // Required for Next.js static export
 export async function generateStaticParams() {
@@ -90,32 +89,18 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
   };
 
   return (
-    <article className="flex flex-col gap-8 max-w-3xl mx-auto w-full">
+    <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
       />
-      <header className="flex flex-col gap-4 border-b border-neutral-800 pb-8 pt-8">
-        <Link href="/" className="text-sm font-mono text-emerald-500 hover:text-emerald-400 mb-4 inline-flex items-center gap-2 transition-colors">
-          &larr; Back to all posts
-        </Link>
-        <h1 className="text-2xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white leading-tight">
-          {postData.title}
-        </h1>
-        <div className="flex items-center gap-3 text-xs sm:text-sm text-neutral-500 font-mono mt-1 sm:mt-2">
-          <time dateTime={postData.date}>
-            {new Date(postData.date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
-          </time>
-        </div>
-      </header>
-      
-      <div 
-        className="prose prose-invert prose-emerald max-w-none prose-headings:font-bold prose-a:text-emerald-500 hover:prose-a:text-emerald-400 prose-pre:bg-neutral-900 prose-pre:border prose-pre:border-neutral-800 prose-pre:overflow-x-auto prose-pre:max-w-full break-words text-sm sm:text-base leading-relaxed"
-        dangerouslySetInnerHTML={{ __html: postData.contentHtml || "" }} 
+      <PostViewerClient
+        initialTitle={postData.title}
+        initialDate={postData.date}
+        initialExcerpt={postData.excerpt}
+        initialContentHtml={postData.contentHtml}
+        slug={postData.slug}
       />
-
-      {/* LinkedIn Style Comments Demo */}
-      <LinkedInComments slug={postData.slug} />
-    </article>
+    </>
   );
 }

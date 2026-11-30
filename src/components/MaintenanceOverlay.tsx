@@ -7,8 +7,14 @@ import { supabase } from "@/lib/supabase";
 export default function MaintenanceOverlay() {
   const pathname = usePathname();
   const [isMaintenance, setIsMaintenance] = useState(false);
+  const [broadcastNotice, setBroadcastNotice] = useState("");
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const notice = localStorage.getItem("nexus_maintenance_broadcast") || "";
+      setBroadcastNotice(notice);
+    }
+
     // Check maintenance status in Supabase
     const checkStatus = async () => {
       try {
@@ -79,7 +85,9 @@ export default function MaintenanceOverlay() {
           </h1>
 
           <p className="text-zinc-400 text-sm sm:text-base leading-relaxed mb-6">
-            I&apos;m performing routine updates and publishing new articles. Reading access will resume shortly. If you need to reach me, feel free to send an email.
+            {broadcastNotice || (
+              <>I&apos;m performing routine updates and publishing new articles. Reading access will resume shortly. If you need to reach me, feel free to send an email.</>
+            )}
           </p>
 
           <div className="flex items-center gap-3.5 pt-5 border-t border-white/10 mb-6">

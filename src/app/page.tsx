@@ -1,16 +1,12 @@
-import Link from 'next/link';
-import { ArrowRight, Terminal, BookOpen, Clock } from 'lucide-react';
-import { createClient } from '@supabase/supabase-js';
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://mznzvxwzugimqzhhdnae.supabase.co';
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im16bnp2eHd6dWdpbXF6aGhkbmFlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU5ODkzNjksImV4cCI6MjEwMTU2NTM2OX0.AL0sY92IZeP_vSyqYRoKoKkE3oMPvNYukNU3uNbJhWs';
-const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+import { Terminal } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import PostListClient from '@/components/PostListClient';
 
 export default async function Home() {
   const { data: posts } = await supabase
     .from('blog_posts')
     .select('*')
-    .eq('published', true)
+    .neq('published', false)
     .order('created_at', { ascending: false });
 
   return (
@@ -31,42 +27,7 @@ export default async function Home() {
           </p>
         </header>
 
-        <section>
-          <div className="flex items-center justify-between mb-6 sm:mb-8 pb-3 sm:pb-4 border-b border-white/10">
-            <h2 className="text-xl sm:text-2xl font-semibold text-slate-100 flex items-center gap-2.5 sm:gap-3">
-              <BookOpen size={22} className="text-indigo-400" /> Latest Entries
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-            {posts && posts.length > 0 ? (
-              posts.map(post => (
-                <Link key={post.id} href={`/blog/${post.slug}`} className="group block h-full">
-                  <article className="glass-panel rounded-2xl sm:rounded-3xl p-5 sm:p-8 h-full transition-all duration-300 hover:bg-white/[0.02] hover:-translate-y-1">
-                    <div className="flex items-center gap-3 text-xs font-medium text-slate-500 mb-3 sm:mb-4">
-                      <time dateTime={post.created_at}>{new Date(post.created_at).toLocaleDateString()}</time>
-                      <span>•</span>
-                      <span className="flex items-center gap-1"><Clock size={12}/> {post.reading_time || '5'} min read</span>
-                    </div>
-                    <h3 className="text-xl sm:text-2xl font-bold text-slate-100 mb-2.5 sm:mb-3 group-hover:text-indigo-400 transition-colors">
-                      {post.title}
-                    </h3>
-                    <p className="text-slate-400 text-xs sm:text-sm leading-relaxed mb-4 sm:mb-6 line-clamp-3">
-                      {post.excerpt}
-                    </p>
-                    <div className="flex items-center gap-2 text-indigo-400 text-xs sm:text-sm font-semibold mt-auto">
-                      Read entry <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-                    </div>
-                  </article>
-                </Link>
-              ))
-            ) : (
-              <div className="col-span-1 md:col-span-2 text-center p-8 sm:p-12 border border-dashed border-white/10 rounded-2xl sm:rounded-3xl bg-black/20">
-                <p className="text-slate-400 text-sm">No transmissions found. Establish uplink to Supabase Database to begin.</p>
-              </div>
-            )}
-          </div>
-        </section>
+        <PostListClient initialPosts={posts || []} />
       </div>
     </main>
   );

@@ -4,7 +4,7 @@ Allow: /
 Disallow: /nexus
 Disallow: /nexus/
 
-# AI Search & Large Language Model Crawlers
+# AI Search & LLM Scrapers
 User-agent: GPTBot
 Allow: /
 Disallow: /nexus
@@ -50,6 +50,36 @@ Allow: /
 Disallow: /nexus
 Disallow: /nexus/
 
-# Sitemap & AI Manifest
+User-agent: Bytespider
+Allow: /
+Disallow: /nexus
+Disallow: /nexus/
+
+User-agent: Diffbot
+Allow: /
+Disallow: /nexus
+Disallow: /nexus/
+
+User-agent: FacebookBot
+Allow: /
+Disallow: /nexus
+Disallow: /nexus/
+
+User-agent: ImagesiftBot
+Allow: /
+Disallow: /nexus
+Disallow: /nexus/
+
+User-agent: Omgilibot
+Allow: /
+Disallow: /nexus
+Disallow: /nexus/
+
+User-agent: YouBot
+Allow: /
+Disallow: /nexus
+Disallow: /nexus/
+
+# Canonical Sitemap
 Sitemap: https://blog.adhi.is-a.dev/sitemap.xml
 # AI Manifest: https://blog.adhi.is-a.dev/llms.txt

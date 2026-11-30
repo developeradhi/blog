@@ -12,7 +12,8 @@ export type PostData = {
 export async function getSortedPostsData(): Promise<PostData[]> {
   const { data, error } = await supabase
     .from("blog_posts")
-    .select("slug, title, excerpt, created_at")
+    .select("slug, title, excerpt, created_at, published")
+    .neq("published", false)
     .order("created_at", { ascending: false });
 
   if (error) {

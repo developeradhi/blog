@@ -26,29 +26,67 @@ import {
   Copy,
   RefreshCw,
   Loader2,
+  Upload,
+  Download,
+  Share2,
+  Tag,
+  X,
+  FileText,
+  Check,
+  Trash2,
+  Globe,
+  Server,
+  Database,
+  Sparkles,
+  Clock,
+  List,
+  ListOrdered,
+  CheckSquare,
+  Quote,
+  Minus,
+  Info,
+  Terminal,
 } from "lucide-react";
 
 export default function AdminDashboard({ user, onLogout }: { user: any; onLogout?: () => void }) {
-  const [activeTab, setActiveTab] = useState("write");
+  const [activeTab, setActiveTab] = useState<"write" | "manage" | "media" | "system" | "security">("write");
   const [existingPosts, setExistingPosts] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  
+  const [postFilter, setPostFilter] = useState<"all" | "published" | "drafts">("all");
+
   // Editor State
   const [slug, setSlug] = useState("");
   const [title, setTitle] = useState("");
   const [excerpt, setExcerpt] = useState("");
   const [content, setContent] = useState("");
+  const [isPublished, setIsPublished] = useState(true);
+  const [tags, setTags] = useState<string[]>(["Architecture", "Next.js"]);
+  const [tagInput, setTagInput] = useState("");
   const [editorMode, setEditorMode] = useState<"write" | "preview" | "split">("split");
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
 
-  // System & Telemetry State
+  // Group A: Snippets & Media Drawer
+  const [codeLang, setCodeLang] = useState("typescript");
+  const [mediaAssets, setMediaAssets] = useState<any[]>([]);
+  const [isLoadingMedia, setIsLoadingMedia] = useState(false);
+  const [isUploadingAsset, setIsUploadingAsset] = useState(false);
+  const [mediaSearch, setMediaSearch] = useState("");
+
+  // Group B: Social Preview Drawer
+  const [showSocialPreview, setShowSocialPreview] = useState(false);
+  const [socialPlatform, setSocialPlatform] = useState<"twitter" | "linkedin" | "discord">("twitter");
+
+  // Group C: System & Telemetry State
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [blogMaintenanceMode, setBlogMaintenanceMode] = useState(false);
+  const [broadcastMessage, setBroadcastMessage] = useState("");
+  const [isSavingNotice, setIsSavingNotice] = useState(false);
   const [dbLatency, setDbLatency] = useState<number | null>(null);
   const [isPingingDb, setIsPingingDb] = useState(false);
+  const [storageCount, setStorageCount] = useState<number>(0);
 
   // 2FA State
   const [totpQR, setTotpQR] = useState("");
@@ -61,6 +99,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const [copiedSecret, setCopiedSecret] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaAssetInputRef = useRef<HTMLInputElement>(null);
+  const mdImportInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -68,8 +108,17 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     fetchSettings();
     checkTotpEnrolled();
     pingDatabase();
+    fetchMediaAssets();
+
+    if (typeof window !== "undefined") {
+      const savedNotice = localStorage.getItem("nexus_maintenance_broadcast") || "";
+      setBroadcastMessage(savedNotice);
+    }
   }, []);
 
+  // ----------------------------------------------------
+  // TELEMETRY & SETTINGS
+  // ----------------------------------------------------
   const pingDatabase = async () => {
     setIsPingingDb(true);
     const start = performance.now();
@@ -109,20 +158,263 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setTotpEnrolled(verified.length > 0);
   };
 
-  // Advanced Slug Auto-generator
-  const generateSlugFromTitle = () => {
-    if (!title) return;
-    const generated = title
-      .toLowerCase()
-      .trim()
-      .replace(/[^\w\s-]/g, "")
-      .replace(/[\s_-]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-    setSlug(generated);
+  const fetchMediaAssets = async () => {
+    setIsLoadingMedia(true);
+    try {
+      const { data: postsAssets } = await supabase.storage.from("assets").list("posts", {
+        limit: 100,
+        sortBy: { column: "created_at", order: "desc" },
+      });
+
+      const { data: rootAssets } = await supabase.storage.from("assets").list("", {
+        limit: 100,
+        sortBy: { column: "created_at", order: "desc" },
+      });
+
+      const formattedAssets: any[] = [];
+
+      (postsAssets || []).forEach((item) => {
+        if (item.name && !item.name.startsWith(".")) {
+          const { data: pubData } = supabase.storage.from("assets").getPublicUrl(`posts/${item.name}`);
+          formattedAssets.push({
+            name: item.name,
+            path: `posts/${item.name}`,
+            url: pubData.publicUrl,
+            size: item.metadata?.size || 0,
+            updated_at: item.updated_at || item.created_at,
+          });
+        }
+      });
+
+      (rootAssets || []).forEach((item) => {
+        if (item.name && !item.name.startsWith(".") && item.id) {
+          const { data: pubData } = supabase.storage.from("assets").getPublicUrl(item.name);
+          formattedAssets.push({
+            name: item.name,
+            path: item.name,
+            url: pubData.publicUrl,
+            size: item.metadata?.size || 0,
+            updated_at: item.updated_at || item.created_at,
+          });
+        }
+      });
+
+      setMediaAssets(formattedAssets);
+      setStorageCount(formattedAssets.length);
+    } catch {
+      // Graceful fallback
+    } finally {
+      setIsLoadingMedia(false);
+    }
   };
 
-  // Image Upload directly to Supabase Storage
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // ----------------------------------------------------
+  // GROUP A: MARKDOWN SNIPPETS & FORMATTING TOOLBAR
+  // ----------------------------------------------------
+  const insertSnippet = (before: string, after: string = "", placeholder: string = "") => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      setContent((prev) => prev + before + placeholder + after);
+      return;
+    }
+
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const current = textarea.value;
+    const selected = current.substring(start, end) || placeholder;
+
+    const replacement = before + selected + after;
+    const nextText = current.substring(0, start) + replacement + current.substring(end);
+    setContent(nextText);
+
+    setTimeout(() => {
+      textarea.focus();
+      textarea.setSelectionRange(start + before.length, start + before.length + selected.length);
+    }, 40);
+  };
+
+  const insertCodeBlock = (lang: string) => {
+    const snippet = `\n\`\`\`${lang}\n// Technical implementation\nfunction executeTask() {\n  return true;\n}\n\`\`\`\n`;
+    insertSnippet(snippet, "", "");
+  };
+
+  const insertCallout = (type: "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION") => {
+    const callout = `\n> [!${type}]\n> Describe critical architectural consideration here.\n`;
+    insertSnippet(callout, "", "");
+  };
+
+  const insertTableSnippet = () => {
+    const table = `\n| Metric | Baseline | Optimized | Delta |\n| :--- | :--- | :--- | :--- |\n| TTFB | 420ms | 18ms | -95.7% |\n| FCP | 1.2s | 0.2s | -83.3% |\n| Bundle Size | 380kB | 42kB | -88.9% |\n`;
+    insertSnippet(table, "", "");
+  };
+
+  const insertKaTeXSnippet = () => {
+    const formula = `\n$$\n\\mathcal{L}_{\\text{total}} = \\sum_{i=1}^N \\left( y_i - f(x_i) \\right)^2 + \\lambda \\| \\mathbf{w} \\|_2^2\n$$\n`;
+    insertSnippet(formula, "", "");
+  };
+
+  // ----------------------------------------------------
+  // GROUP A: IMPORT & EXPORT MARKDOWN (.md)
+  // ----------------------------------------------------
+  const exportArticle = () => {
+    if (!title && !content) {
+      setIsError(true);
+      setMessage("Cannot export an empty article. Enter title or content first.");
+      return;
+    }
+
+    const cleanSlug = slug || "untitled-article";
+    const headerMeta = [
+      "---",
+      `title: "${title.replace(/"/g, '\\"')}"`,
+      `slug: "${cleanSlug}"`,
+      `excerpt: "${excerpt.replace(/"/g, '\\"')}"`,
+      `published: ${isPublished}`,
+      `tags: [${tags.map((t) => `"${t}"`).join(", ")}]`,
+      `date: "${new Date().toISOString()}"`,
+      "---",
+      "",
+      content,
+    ].join("\n");
+
+    const blob = new Blob([headerMeta], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${cleanSlug}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    setMessage(`Article exported as "${cleanSlug}.md"!`);
+    setIsError(false);
+    setTimeout(() => setMessage(""), 3500);
+  };
+
+  const handleImportMarkdown = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const raw = event.target?.result as string;
+      if (!raw) return;
+
+      // Extract frontmatter if present
+      const fmMatch = raw.match(/^---\s*([\s\S]*?)\s*---\s*([\s\S]*)$/);
+
+      if (fmMatch) {
+        const fmText = fmMatch[1];
+        const bodyContent = fmMatch[2].trim();
+
+        // Extract title
+        const titleMatch = fmText.match(/title:\s*["']?(.*?)["']?$/m);
+        if (titleMatch?.[1]) setTitle(titleMatch[1]);
+
+        // Extract slug
+        const slugMatch = fmText.match(/slug:\s*["']?(.*?)["']?$/m);
+        if (slugMatch?.[1]) setSlug(slugMatch[1]);
+
+        // Extract excerpt
+        const excerptMatch = fmText.match(/excerpt:\s*["']?(.*?)["']?$/m);
+        if (excerptMatch?.[1]) setExcerpt(excerptMatch[1]);
+
+        // Extract published status
+        const pubMatch = fmText.match(/published:\s*(true|false)/i);
+        if (pubMatch) setIsPublished(pubMatch[1].toLowerCase() === "true");
+
+        // Extract tags
+        const tagsMatch = fmText.match(/tags:\s*\[(.*?)\]/);
+        if (tagsMatch?.[1]) {
+          const parsedTags = tagsMatch[1]
+            .split(",")
+            .map((t) => t.replace(/['"]/g, "").trim())
+            .filter(Boolean);
+          if (parsedTags.length > 0) setTags(parsedTags);
+        }
+
+        setContent(bodyContent);
+      } else {
+        // Raw markdown without frontmatter
+        const firstH1 = raw.match(/^#\s+(.+)$/m);
+        if (firstH1?.[1] && !title) {
+          setTitle(firstH1[1]);
+          if (!slug) {
+            setSlug(
+              firstH1[1]
+                .toLowerCase()
+                .trim()
+                .replace(/[^\w\s-]/g, "")
+                .replace(/[\s_-]+/g, "-")
+            );
+          }
+        }
+        setContent(raw);
+      }
+
+      setIsError(false);
+      setMessage(`Successfully imported "${file.name}"!`);
+      setTimeout(() => setMessage(""), 4000);
+      if (mdImportInputRef.current) mdImportInputRef.current.value = "";
+    };
+    reader.readAsText(file);
+  };
+
+  // ----------------------------------------------------
+  // GROUP A: MEDIA LIBRARY MANAGEMENT
+  // ----------------------------------------------------
+  const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsUploadingAsset(true);
+    setMessage("");
+
+    try {
+      const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const path = `posts/${Date.now()}_${cleanName}`;
+
+      const { data, error } = await supabase.storage.from("assets").upload(path, file, {
+        cacheControl: "3600",
+        upsert: false,
+      });
+
+      if (error) {
+        setIsError(true);
+        setMessage("Asset upload failed: " + error.message);
+      } else {
+        setIsError(false);
+        setMessage(`Asset "${file.name}" successfully uploaded to storage.`);
+        fetchMediaAssets();
+        setTimeout(() => setMessage(""), 4000);
+      }
+    } catch (err: any) {
+      setIsError(true);
+      setMessage("Asset upload error: " + (err.message || err));
+    } finally {
+      setIsUploadingAsset(false);
+      if (mediaAssetInputRef.current) mediaAssetInputRef.current.value = "";
+    }
+  };
+
+  const handleDeleteAsset = async (assetPath: string, assetName: string) => {
+    if (!confirm(`Delete asset "${assetName}" from Supabase storage?`)) return;
+    try {
+      const { error } = await supabase.storage.from("assets").remove([assetPath]);
+      if (error) {
+        alert("Failed to delete asset: " + error.message);
+      } else {
+        setMediaAssets((prev) => prev.filter((a) => a.path !== assetPath));
+        setStorageCount((prev) => Math.max(0, prev - 1));
+      }
+    } catch (err: any) {
+      alert("Error deleting asset: " + (err.message || err));
+    }
+  };
+
+  // In-composer image upload
+  const handleComposerImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -144,12 +436,11 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
       } else {
         const { data: publicData } = supabase.storage.from("assets").getPublicUrl(data.path);
         const imageUrl = publicData.publicUrl;
-        
-        // Insert markdown image tag at cursor position
-        const imageMarkdown = `\n![${file.name.replace(/\.[^/.]+$/, "")}](${imageUrl})\n`;
-        setContent((prev) => prev + imageMarkdown);
+        const altText = file.name.replace(/\.[^/.]+$/, "");
+        insertSnippet(`\n![${altText}](${imageUrl})\n`, "", "");
         setIsError(false);
-        setMessage("Image uploaded and inserted into article!");
+        setMessage("Image uploaded and inserted into composer!");
+        fetchMediaAssets();
         setTimeout(() => setMessage(""), 4000);
       }
     } catch (err: any) {
@@ -161,8 +452,38 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     }
   };
 
-  // Safe Post Handler: Fixes duplicate key error via upsert
-  const handleSave = async () => {
+  // ----------------------------------------------------
+  // GROUP B: TAGS & TAXONOMY MANAGEMENT
+  // ----------------------------------------------------
+  const addTag = (newTag: string) => {
+    const clean = newTag.trim().replace(/^#/, "");
+    if (!clean) return;
+    if (!tags.includes(clean)) {
+      setTags([...tags, clean]);
+    }
+    setTagInput("");
+  };
+
+  const removeTag = (tagToRemove: string) => {
+    setTags(tags.filter((t) => t !== tagToRemove));
+  };
+
+  const handleTagKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" || e.key === ",") {
+      e.preventDefault();
+      addTag(tagInput);
+    }
+  };
+
+  // ----------------------------------------------------
+  // GROUP B: SAVE ARTICLE (SAFE UPSERT WITH DRAFT/PUBLISHED)
+  // ----------------------------------------------------
+  const handleSave = async (overridePublished?: boolean) => {
+    const targetPublished = overridePublished !== undefined ? overridePublished : isPublished;
+    if (overridePublished !== undefined) {
+      setIsPublished(overridePublished);
+    }
+
     const cleanSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-");
     const cleanTitle = title.trim();
     const cleanContent = content.trim();
@@ -185,11 +506,23 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         .eq("slug", cleanSlug)
         .maybeSingle();
 
+      // Embed tags cleanly in content metadata comment so no schema conflicts occur
+      let contentWithTags = cleanContent;
+      if (tags.length > 0) {
+        const metaTagComment = `<!-- meta-tags: ${tags.join(", ")} -->\n`;
+        if (!contentWithTags.includes("<!-- meta-tags:")) {
+          contentWithTags = metaTagComment + contentWithTags;
+        } else {
+          contentWithTags = contentWithTags.replace(/<!-- meta-tags: .*? -->\n?/, metaTagComment);
+        }
+      }
+
       const payload = {
         slug: cleanSlug,
         title: cleanTitle,
         excerpt: excerpt.trim() || cleanTitle,
-        content: cleanContent,
+        content: contentWithTags,
+        published: targetPublished,
         created_at: existing?.created_at || nowIso,
         updated_at: nowIso,
       };
@@ -203,15 +536,40 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         setMessage("Database error: " + error.message);
       } else {
         setIsError(false);
-        setMessage("Article successfully published to live journal!");
+        setMessage(
+          targetPublished
+            ? "Article successfully published! Visible on live journal."
+            : "Draft saved securely. (Hidden from public listings)"
+        );
         fetchPosts();
-        setTimeout(() => setMessage(""), 3500);
+        setTimeout(() => setMessage(""), 4000);
       }
     } catch (err: any) {
       setIsError(true);
       setMessage("Failed to save post: " + (err.message || err));
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const togglePublishPost = async (postSlug: string, currentPublished: boolean) => {
+    const nextStatus = !currentPublished;
+    try {
+      const { error } = await supabase
+        .from("blog_posts")
+        .update({ published: nextStatus, updated_at: new Date().toISOString() })
+        .eq("slug", postSlug);
+
+      if (error) {
+        alert("Error updating post status: " + error.message);
+      } else {
+        setMessage(`Post "${postSlug}" ${nextStatus ? "successfully published to live journal!" : "moved to drafts."}`);
+        setIsError(false);
+        fetchPosts();
+        setTimeout(() => setMessage(""), 3500);
+      }
+    } catch (err: any) {
+      alert("Failed to toggle status: " + (err.message || err));
     }
   };
 
@@ -231,6 +589,40 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     }
   };
 
+  const loadPostForEdit = (post: any) => {
+    setSlug(post.slug);
+    setTitle(post.title || "");
+    setExcerpt(post.excerpt || "");
+    setIsPublished(post.published !== false);
+
+    // Extract tags from content comment if present
+    const rawContent = post.content || "";
+    const tagsMatch = rawContent.match(/<!-- meta-tags: (.*?) -->/);
+    if (tagsMatch?.[1]) {
+      const parsedTags = tagsMatch[1]
+        .split(",")
+        .map((t: string) => t.trim())
+        .filter(Boolean);
+      setTags(parsedTags);
+    } else {
+      setTags(["Engineering"]);
+    }
+
+    setContent(rawContent.replace(/<!-- meta-tags: .*? -->\n?/, ""));
+    setActiveTab("write");
+
+    if (post.published === false) {
+      setMessage(`Post "${post.slug}" is currently saved as a Draft. Click 'Publish to Journal' to make it live.`);
+      setIsError(false);
+    } else {
+      setMessage(`Editing "${post.slug}". Click 'Publish to Journal' to update.`);
+      setIsError(false);
+    }
+  };
+
+  // ----------------------------------------------------
+  // GROUP C: SYSTEM CONTROL & MAINTENANCE BROADCASTER
+  // ----------------------------------------------------
   const toggleSwitch = async (type: "portfolio" | "blog") => {
     const isPort = type === "portfolio";
     const current = isPort ? maintenanceMode : blogMaintenanceMode;
@@ -247,7 +639,25 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     }
   };
 
-  // 2FA Management
+  const saveBroadcastNotice = async () => {
+    setIsSavingNotice(true);
+    try {
+      if (typeof window !== "undefined") {
+        localStorage.setItem("nexus_maintenance_broadcast", broadcastMessage.trim());
+      }
+      setIsError(false);
+      setMessage("Maintenance announcement broadcasted to overlay monitors!");
+      setTimeout(() => setMessage(""), 3500);
+    } catch {
+      // Ignore
+    } finally {
+      setIsSavingNotice(false);
+    }
+  };
+
+  // ----------------------------------------------------
+  // 2FA TOTP MANAGEMENT
+  // ----------------------------------------------------
   const startTotpEnrollment = async () => {
     setTotpLoading(true);
     setTotpMessage("");
@@ -257,7 +667,9 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
       if (factors?.totp) {
         for (const factor of factors.totp) {
           if ((factor as any).status !== "verified") {
-            try { await supabase.auth.mfa.unenroll({ factorId: factor.id }); } catch {}
+            try {
+              await supabase.auth.mfa.unenroll({ factorId: factor.id });
+            } catch {}
           }
         }
       }
@@ -294,7 +706,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setTotpMessage("");
 
     try {
-      const { data, error } = await supabase.auth.mfa.challengeAndVerify({
+      const { error } = await supabase.auth.mfa.challengeAndVerify({
         factorId: totpFactorId,
         code: totpVerifyCode.trim(),
       });
@@ -321,7 +733,9 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
       const { data: factors } = await supabase.auth.mfa.listFactors();
       if (factors?.totp) {
         for (const f of factors.totp) {
-          try { await supabase.auth.mfa.unenroll({ factorId: f.id }); } catch {}
+          try {
+            await supabase.auth.mfa.unenroll({ factorId: f.id });
+          } catch {}
         }
       }
       setTotpEnrolled(false);
@@ -343,12 +757,20 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   // Filter posts
   const filteredPosts = existingPosts.filter((p) => {
     const q = searchQuery.toLowerCase();
-    return (p.title || "").toLowerCase().includes(q) || (p.slug || "").toLowerCase().includes(q);
+    const matchesSearch =
+      (p.title || "").toLowerCase().includes(q) || (p.slug || "").toLowerCase().includes(q);
+    if (!matchesSearch) return false;
+    if (postFilter === "published") return p.published !== false;
+    if (postFilter === "drafts") return p.published === false;
+    return true;
   });
 
+  const publishedCount = existingPosts.filter((p) => p.published !== false).length;
+  const draftCount = existingPosts.filter((p) => p.published === false).length;
+
   return (
-    <div className="flex flex-col lg:flex-row min-h-[85vh] bg-zinc-950 text-zinc-300 border border-white/10 rounded-2xl overflow-hidden shadow-2xl">
-      {/* SIDEBAR */}
+    <div className="flex flex-col lg:flex-row min-h-[88vh] bg-zinc-950 text-zinc-300 border border-white/10 rounded-2xl overflow-hidden shadow-2xl">
+      {/* SIDEBAR NAVIGATION */}
       <aside className="w-full lg:w-64 bg-zinc-900/60 border-r border-white/5 flex flex-col p-5 sm:p-6 justify-between flex-shrink-0">
         <div>
           <div className="flex items-center gap-3 mb-8">
@@ -364,7 +786,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
           <nav className="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0">
             {[
               { id: "write", label: "Write Post", icon: PenLine },
-              { id: "manage", label: "Manage Posts", icon: Files },
+              { id: "manage", label: "Manage Posts", icon: Files, badge: existingPosts.length },
+              { id: "media", label: "Media Library", icon: ImageIcon, badge: storageCount },
               { id: "system", label: "System Control", icon: Sliders },
               { id: "security", label: "Security & 2FA", icon: ShieldCheck },
             ].map((item) => {
@@ -373,22 +796,29 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 whitespace-nowrap ${
+                  onClick={() => setActiveTab(item.id as any)}
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 whitespace-nowrap ${
                     isActive
                       ? "bg-white/10 text-white font-semibold shadow-inner"
                       : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5"
                   }`}
                 >
-                  <Icon size={16} className={isActive ? "text-white" : "text-zinc-500"} />
-                  <span>{item.label}</span>
+                  <div className="flex items-center gap-3">
+                    <Icon size={16} className={isActive ? "text-white" : "text-zinc-500"} />
+                    <span>{item.label}</span>
+                  </div>
+                  {item.badge !== undefined && (
+                    <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-white/5 text-zinc-400 border border-white/5">
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </nav>
         </div>
 
-        {/* Live Telemetry Card in Sidebar */}
+        {/* Live Telemetry Sidebar Card */}
         <div className="pt-6 border-t border-white/5 mt-6 lg:mt-auto space-y-3">
           <div className="bg-black/40 border border-white/5 rounded-xl p-3">
             <div className="flex items-center justify-between text-xs text-zinc-400 mb-1.5">
@@ -407,7 +837,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
             </div>
             <div className="font-mono text-sm font-bold text-white flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]" />
-              <span>{dbLatency !== null ? `${dbLatency}ms` : "Connected"}</span>
+              <span>{dbLatency !== null ? `${dbLatency}ms` : "Operational"}</span>
             </div>
           </div>
 
@@ -424,7 +854,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         </div>
       </aside>
 
-      {/* MAIN CONTENT AREA */}
+      {/* MAIN VIEWPORT */}
       <main className="flex-1 p-5 sm:p-8 lg:p-10 flex flex-col bg-zinc-950 overflow-y-auto">
         {/* Top Status HUD */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8">
@@ -432,12 +862,17 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
             <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 mb-1">
               Articles
             </div>
-            <div className="text-xl font-bold text-white font-mono">{existingPosts.length}</div>
+            <div className="text-xl font-bold text-white font-mono flex items-center gap-2">
+              <span>{existingPosts.length}</span>
+              <span className="text-xs font-normal text-zinc-500">
+                ({publishedCount} pub, {draftCount} draft)
+              </span>
+            </div>
           </div>
 
           <div className="bg-zinc-900/50 border border-white/5 rounded-xl p-3.5">
             <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 mb-1">
-              Portfolio Lock
+              Portfolio Shield
             </div>
             <div className="text-sm font-semibold flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${maintenanceMode ? "bg-amber-400" : "bg-emerald-400"}`} />
@@ -449,7 +884,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
           <div className="bg-zinc-900/50 border border-white/5 rounded-xl p-3.5">
             <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 mb-1">
-              Journal Lock
+              Journal Shield
             </div>
             <div className="text-sm font-semibold flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${blogMaintenanceMode ? "bg-amber-400" : "bg-emerald-400"}`} />
@@ -461,48 +896,133 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
           <div className="bg-zinc-900/50 border border-white/5 rounded-xl p-3.5">
             <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 mb-1">
-              Security
+              Auth Assurance
             </div>
             <div className="text-sm font-semibold text-zinc-300 flex items-center gap-1.5">
               <ShieldCheck size={14} className={totpEnrolled ? "text-emerald-400" : "text-amber-400"} />
-              <span>{totpEnrolled ? "2FA Active" : "1FA Only"}</span>
+              <span>{totpEnrolled ? "AAL2 Enforced" : "1FA Only"}</span>
             </div>
           </div>
         </div>
 
-        {/* TAB: WRITE POST */}
+        {/* Global Feedback Banner */}
+        {message && (
+          <div
+            className={`mb-6 p-3.5 rounded-xl text-sm font-medium border flex items-center justify-between gap-2.5 transition-all ${
+              isError
+                ? "bg-red-500/10 border-red-500/20 text-red-400"
+                : "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {isError ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
+              <span>{message}</span>
+            </div>
+            <button onClick={() => setMessage("")} className="hover:opacity-75">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB: WRITE POST (COMPOSER WITH GROUPS A & B SUPERPOWERS)                  */}
+        {/* ========================================================================= */}
         {activeTab === "write" && (
           <div className="flex-1 flex flex-col">
+            {/* Top Composer Header & Actions */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
               <div>
                 <h1 className="text-2xl font-bold text-white tracking-tight">Article Composer</h1>
-                <p className="text-xs text-zinc-500 mt-1">Live markdown formatting, image assets, and instant sync.</p>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Markdown formatting, GitHub alert syntax, asset upload, and instant draft/publish sync.
+                </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Draft / Published Toggle (Group B) */}
                 <button
-                  onClick={handleSave}
-                  disabled={isSaving}
-                  className="px-5 py-2.5 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-sm transition-colors disabled:opacity-50 flex items-center gap-2"
+                  type="button"
+                  onClick={() => setIsPublished(!isPublished)}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all ${
+                    isPublished
+                      ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
+                      : "bg-amber-500/15 border-amber-500/30 text-amber-400 hover:bg-amber-500/20"
+                  }`}
+                  title="Toggle Post Visibility"
                 >
-                  {isSaving ? <Loader2 size={16} className="animate-spin" /> : <PenLine size={16} />}
-                  <span>{isSaving ? "Deploying..." : "Publish Article"}</span>
+                  <span className={`w-2 h-2 rounded-full ${isPublished ? "bg-emerald-400" : "bg-amber-400"}`} />
+                  <span>{isPublished ? "Status: Published" : "Status: Draft"}</span>
+                </button>
+
+                {/* Import .md File (Group A) */}
+                <input
+                  type="file"
+                  ref={mdImportInputRef}
+                  onChange={handleImportMarkdown}
+                  accept=".md,.markdown,text/markdown"
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => mdImportInputRef.current?.click()}
+                  className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  title="Import .md file from disk"
+                >
+                  <Upload size={14} />
+                  <span className="hidden sm:inline">Import .md</span>
+                </button>
+
+                {/* Export .md File (Group A) */}
+                <button
+                  type="button"
+                  onClick={exportArticle}
+                  className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  title="Export article as Markdown file"
+                >
+                  <Download size={14} />
+                  <span className="hidden sm:inline">Export .md</span>
+                </button>
+
+                {/* Social Preview Simulator Toggle (Group B) */}
+                <button
+                  type="button"
+                  onClick={() => setShowSocialPreview(!showSocialPreview)}
+                  className={`px-3 py-2 border rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                    showSocialPreview
+                      ? "bg-indigo-500/20 border-indigo-500/40 text-indigo-300"
+                      : "bg-zinc-900 hover:bg-zinc-800 border-white/10 text-zinc-300 hover:text-white"
+                  }`}
+                  title="Toggle Social & OpenGraph Card Preview"
+                >
+                  <Share2 size={14} />
+                  <span className="hidden sm:inline">Social Card</span>
+                </button>
+
+                {/* Save as Draft Button */}
+                <button
+                  type="button"
+                  onClick={() => handleSave(false)}
+                  disabled={isSaving}
+                  className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-amber-400 border border-amber-500/20 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  title="Save privately without publishing to live journal"
+                >
+                  <FileText size={13} />
+                  <span>Save Draft</span>
+                </button>
+
+                {/* Primary Publish CTA */}
+                <button
+                  type="button"
+                  onClick={() => handleSave(true)}
+                  disabled={isSaving}
+                  className="px-5 py-2 bg-emerald-400 hover:bg-emerald-300 text-black font-bold rounded-lg text-xs transition-colors disabled:opacity-50 flex items-center gap-2 shadow-lg shadow-emerald-500/20"
+                  title="Publish immediately to live journal"
+                >
+                  {isSaving ? <Loader2 size={15} className="animate-spin" /> : <PenLine size={15} />}
+                  <span>Publish to Journal</span>
                 </button>
               </div>
             </div>
-
-            {message && (
-              <div
-                className={`mb-6 p-3.5 rounded-xl text-sm font-medium border flex items-center gap-2.5 ${
-                  isError
-                    ? "bg-red-500/10 border-red-500/20 text-red-400"
-                    : "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-                }`}
-              >
-                {isError ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
-                <span>{message}</span>
-              </div>
-            )}
 
             {/* Post Metadata Inputs */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
@@ -513,7 +1033,17 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   </label>
                   <button
                     type="button"
-                    onClick={generateSlugFromTitle}
+                    onClick={() => {
+                      if (!title) return;
+                      setSlug(
+                        title
+                          .toLowerCase()
+                          .trim()
+                          .replace(/[^\w\s-]/g, "")
+                          .replace(/[\s_-]+/g, "-")
+                          .replace(/^-+|-+$/g, "")
+                      );
+                    }}
                     disabled={!title}
                     className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 disabled:opacity-40"
                   >
@@ -541,26 +1071,334 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               </div>
             </div>
 
-            <div className="space-y-1.5 mb-5">
+            <div className="space-y-1.5 mb-4">
               <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-                Excerpt (SEO Description)
+                Excerpt (SEO Meta Description)
               </label>
               <textarea
                 value={excerpt}
                 onChange={(e) => setExcerpt(e.target.value)}
                 rows={2}
-                placeholder="A concise summary of this technical write-up..."
+                placeholder="A concise summary of this technical write-up for search cards and RSS feeds..."
                 className="w-full bg-zinc-900 border border-white/10 rounded-lg px-3.5 py-2 text-white text-sm focus:outline-none focus:border-white/30 resize-none"
               />
             </div>
 
-            {/* Markdown Toolbar & View Switcher */}
-            <div className="flex items-center justify-between bg-zinc-900 border border-white/10 rounded-t-xl px-4 py-2 text-xs">
-              <div className="flex items-center gap-1 sm:gap-2">
+            {/* Tags / Taxonomy Chip Selector (Group B) */}
+            <div className="bg-zinc-900/40 border border-white/5 rounded-xl p-3.5 mb-5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Tag size={13} className="text-indigo-400" />
+                  Taxonomy & Tags
+                </span>
+                <span className="text-[11px] text-zinc-500 font-mono">Press Enter or Comma to add</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1.5 bg-zinc-800 text-zinc-200 border border-white/10 px-2.5 py-1 rounded-md text-xs font-medium"
+                  >
+                    <span>#{tag}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeTag(tag)}
+                      className="text-zinc-500 hover:text-white"
+                      title={`Remove tag ${tag}`}
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  placeholder="Add custom tag..."
+                  value={tagInput}
+                  onChange={(e) => setTagInput(e.target.value)}
+                  onKeyDown={handleTagKeyDown}
+                  className="bg-transparent border-none text-xs text-white placeholder-zinc-500 focus:outline-none min-w-[120px]"
+                />
+              </div>
+
+              {/* Tag Suggestions */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-zinc-500">
+                <span>Quick Suggestions:</span>
+                {[
+                  "Architecture",
+                  "Next.js",
+                  "Supabase",
+                  "PostgreSQL",
+                  "Security",
+                  "DevOps",
+                  "Performance",
+                  "TypeScript",
+                  "Zero-Trust",
+                ].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => addTag(s)}
+                    disabled={tags.includes(s)}
+                    className="hover:text-indigo-300 disabled:opacity-30 disabled:hover:text-zinc-500 transition-colors"
+                  >
+                    +{s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Social / OpenGraph Card Preview Drawer (Group B) */}
+            {showSocialPreview && (
+              <div className="mb-5 bg-zinc-900 border border-white/10 rounded-xl p-5 shadow-xl transition-all">
+                <div className="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
+                  <div className="flex items-center gap-2">
+                    <Share2 size={16} className="text-indigo-400" />
+                    <h3 className="font-bold text-white text-sm">Live Social / OpenGraph Simulator</h3>
+                  </div>
+
+                  <div className="flex items-center gap-1 bg-black/50 p-1 rounded-lg border border-white/5 text-xs">
+                    {(["twitter", "linkedin", "discord"] as const).map((platform) => (
+                      <button
+                        key={platform}
+                        onClick={() => setSocialPlatform(platform)}
+                        className={`px-3 py-1 rounded capitalize font-medium transition-colors ${
+                          socialPlatform === platform ? "bg-white/20 text-white" : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {platform === "twitter" ? "X / Twitter" : platform}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* X / Twitter Large Image Card */}
+                {socialPlatform === "twitter" && (
+                  <div className="max-w-md mx-auto bg-black border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl">
+                    <div className="aspect-[1.91/1] bg-gradient-to-br from-zinc-900 via-indigo-950/40 to-black p-6 flex flex-col justify-between border-b border-zinc-800 relative">
+                      <div className="flex items-center justify-between text-xs text-zinc-400 font-mono">
+                        <span>blog.adhi.is-a.dev</span>
+                        <span className="w-2 h-2 rounded-full bg-indigo-500" />
+                      </div>
+                      <div>
+                        <h4 className="text-white font-bold text-lg leading-snug line-clamp-2">
+                          {title || "Article Title Preview"}
+                        </h4>
+                        <p className="text-zinc-400 text-xs mt-1 line-clamp-2">
+                          {excerpt || "Concise article summary displayed across social feeds."}
+                        </p>
+                      </div>
+                      <div className="text-[10px] text-zinc-500 font-mono">Adarsh B A &bull; Engineering Journal</div>
+                    </div>
+                    <div className="p-3 bg-zinc-950 text-xs">
+                      <div className="text-zinc-500 font-mono text-[10px]">blog.adhi.is-a.dev</div>
+                      <div className="font-semibold text-zinc-200 truncate">{title || "Untitled Post"}</div>
+                      <div className="text-zinc-400 text-[11px] truncate">{excerpt || "No description set"}</div>
+                    </div>
+                  </div>
+                )}
+
+                {/* LinkedIn Card */}
+                {socialPlatform === "linkedin" && (
+                  <div className="max-w-md mx-auto bg-[#1b1f23] border border-zinc-700/60 rounded-xl overflow-hidden shadow-2xl p-4">
+                    <div className="flex items-center gap-3 mb-3">
+                      <img
+                        src="https://avatars.githubusercontent.com/u/154442004?v=4"
+                        alt="Author"
+                        className="w-10 h-10 rounded-full border border-white/20"
+                      />
+                      <div>
+                        <div className="text-white font-semibold text-xs flex items-center gap-1.5">
+                          <span>Adarsh B A</span>
+                          <span className="text-[10px] text-zinc-400">&bull; 1st</span>
+                        </div>
+                        <div className="text-[10px] text-zinc-400">Full-Stack Software Engineer</div>
+                        <div className="text-[9px] text-zinc-500">Just now &bull; 🌐</div>
+                      </div>
+                    </div>
+                    <p className="text-zinc-300 text-xs mb-3">
+                      Excited to share my latest technical writeup on architectural design and system performance:
+                    </p>
+                    <div className="border border-zinc-700 rounded-lg overflow-hidden bg-black/40">
+                      <div className="h-32 bg-zinc-900 flex items-center justify-center text-zinc-600 text-xs font-mono p-4 text-center">
+                        {title || "Article Banner Simulator"}
+                      </div>
+                      <div className="p-3 bg-zinc-900/90">
+                        <div className="font-bold text-white text-xs truncate">{title || "Post Title"}</div>
+                        <div className="text-[10px] text-zinc-400 font-mono mt-0.5">adhi.is-a.dev &bull; 4 min read</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Discord Embed */}
+                {socialPlatform === "discord" && (
+                  <div className="max-w-md mx-auto bg-[#313338] rounded-lg p-4 font-sans border border-white/5">
+                    <div className="flex items-center gap-2 mb-2 text-xs">
+                      <span className="font-bold text-white">NexusBot</span>
+                      <span className="bg-[#5865f2] text-white text-[9px] px-1 py-0.2 rounded uppercase font-semibold">
+                        BOT
+                      </span>
+                      <span className="text-zinc-400 text-[10px]">Today at {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    </div>
+                    <div className="border-l-4 border-indigo-500 bg-[#2b2d31] rounded p-3 text-xs">
+                      <div className="text-[11px] font-semibold text-zinc-400 font-mono mb-1">
+                        blog.adhi.is-a.dev
+                      </div>
+                      <div className="font-bold text-white text-sm hover:underline cursor-pointer mb-1">
+                        {title || "Article Title"}
+                      </div>
+                      <p className="text-zinc-300 text-xs leading-relaxed mb-2">
+                        {excerpt || "Article summary snippet displayed on Discord channels."}
+                      </p>
+                      <div className="text-[10px] text-zinc-400 font-mono">
+                        Author: Adarsh B A &bull; {new Date().toLocaleDateString()}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Markdown Superpowers Toolbar (Group A) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-900 border border-white/10 rounded-t-xl px-4 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+                {/* Standard formatting */}
+                <button
+                  type="button"
+                  onClick={() => insertSnippet("**", "**", "bold text")}
+                  className="p-1.5 rounded hover:bg-white/10 text-zinc-300 hover:text-white"
+                  title="Bold (**text**)"
+                >
+                  <Bold size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertSnippet("*", "*", "italic text")}
+                  className="p-1.5 rounded hover:bg-white/10 text-zinc-300 hover:text-white"
+                  title="Italic (*text*)"
+                >
+                  <Italic size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertSnippet("## ", "\n", "Heading 2")}
+                  className="p-1.5 rounded hover:bg-white/10 text-zinc-300 hover:text-white"
+                  title="Heading 2 (## text)"
+                >
+                  <Heading size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertSnippet("[", "](https://example.com)", "link title")}
+                  className="p-1.5 rounded hover:bg-white/10 text-zinc-300 hover:text-white"
+                  title="Link [title](url)"
+                >
+                  <LinkIcon size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertSnippet("> ", "\n", "Quote text")}
+                  className="p-1.5 rounded hover:bg-white/10 text-zinc-300 hover:text-white"
+                  title="Blockquote (> text)"
+                >
+                  <Quote size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertSnippet("- ", "\n", "List item")}
+                  className="p-1.5 rounded hover:bg-white/10 text-zinc-300 hover:text-white"
+                  title="Bullet List (- item)"
+                >
+                  <List size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertSnippet("- [ ] ", "\n", "Task description")}
+                  className="p-1.5 rounded hover:bg-white/10 text-zinc-300 hover:text-white"
+                  title="Task List (- [ ] item)"
+                >
+                  <CheckSquare size={13} />
+                </button>
+
+                <div className="h-4 w-px bg-white/10 mx-1" />
+
+                {/* Code Block with Language Selector */}
+                <div className="flex items-center gap-1 bg-black/40 px-2 py-1 rounded border border-white/5">
+                  <Code size={13} className="text-indigo-400" />
+                  <select
+                    value={codeLang}
+                    onChange={(e) => setCodeLang(e.target.value)}
+                    className="bg-transparent text-white text-[11px] focus:outline-none cursor-pointer"
+                  >
+                    <option value="typescript" className="bg-zinc-900">TypeScript</option>
+                    <option value="javascript" className="bg-zinc-900">JavaScript</option>
+                    <option value="python" className="bg-zinc-900">Python</option>
+                    <option value="sql" className="bg-zinc-900">SQL</option>
+                    <option value="rust" className="bg-zinc-900">Rust</option>
+                    <option value="bash" className="bg-zinc-900">Bash / Shell</option>
+                    <option value="json" className="bg-zinc-900">JSON</option>
+                    <option value="yaml" className="bg-zinc-900">YAML</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => insertCodeBlock(codeLang)}
+                    className="ml-1 text-[10px] text-zinc-400 hover:text-white font-mono"
+                    title="Insert Code Block"
+                  >
+                    +Insert
+                  </button>
+                </div>
+
+                {/* GitHub Callout Dropdown */}
+                <div className="flex items-center gap-1 bg-black/40 px-2 py-1 rounded border border-white/5">
+                  <Sparkles size={13} className="text-amber-400" />
+                  <select
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        insertCallout(e.target.value as any);
+                        e.target.value = "";
+                      }
+                    }}
+                    defaultValue=""
+                    className="bg-transparent text-white text-[11px] focus:outline-none cursor-pointer"
+                  >
+                    <option value="" disabled className="bg-zinc-900">Callout Alert</option>
+                    <option value="NOTE" className="bg-zinc-900">[!NOTE]</option>
+                    <option value="TIP" className="bg-zinc-900">[!TIP]</option>
+                    <option value="IMPORTANT" className="bg-zinc-900">[!IMPORTANT]</option>
+                    <option value="WARNING" className="bg-zinc-900">[!WARNING]</option>
+                    <option value="CAUTION" className="bg-zinc-900">[!CAUTION]</option>
+                  </select>
+                </div>
+
+                {/* Table Snippet */}
+                <button
+                  type="button"
+                  onClick={insertTableSnippet}
+                  className="px-2 py-1 bg-black/40 hover:bg-white/10 rounded border border-white/5 text-[11px] text-zinc-300 hover:text-white transition-colors"
+                  title="Insert 3-column table snippet"
+                >
+                  +Table
+                </button>
+
+                {/* KaTeX Math */}
+                <button
+                  type="button"
+                  onClick={insertKaTeXSnippet}
+                  className="px-2 py-1 bg-black/40 hover:bg-white/10 rounded border border-white/5 text-[11px] font-mono text-zinc-300 hover:text-white transition-colors"
+                  title="Insert LaTeX formula"
+                >
+                  $$KaTeX$$
+                </button>
+
+                <div className="h-4 w-px bg-white/10 mx-1" />
+
+                {/* In-Composer Image Upload */}
                 <input
                   type="file"
                   ref={fileInputRef}
-                  onChange={handleImageUpload}
+                  onChange={handleComposerImageUpload}
                   accept="image/*"
                   className="hidden"
                 />
@@ -568,52 +1406,54 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploadingImage}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded hover:bg-white/10 text-zinc-300 hover:text-white transition-colors disabled:opacity-50"
-                  title="Upload image to Supabase storage"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded hover:bg-white/10 text-zinc-300 hover:text-white transition-colors disabled:opacity-50"
+                  title="Upload image directly into article"
                 >
-                  {isUploadingImage ? <Loader2 size={14} className="animate-spin" /> : <ImageIcon size={14} />}
+                  {isUploadingImage ? <Loader2 size={13} className="animate-spin" /> : <ImageIcon size={13} />}
                   <span className="hidden sm:inline">Upload Image</span>
                 </button>
               </div>
 
-              <div className="flex items-center gap-3 text-zinc-400 font-mono text-[11px]">
-                <span>{wordCount} words</span>
-                <span>&bull;</span>
-                <span>{charCount} chars</span>
-                <span>&bull;</span>
-                <span className="text-indigo-400">{readingTime}</span>
-              </div>
+              {/* Word Count & Reading Time HUD */}
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 text-zinc-400 font-mono text-[11px]">
+                  <span>{wordCount} words</span>
+                  <span>&bull;</span>
+                  <span className="text-indigo-400">{readingTime}</span>
+                </div>
 
-              <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/5">
-                <button
-                  type="button"
-                  onClick={() => setEditorMode("write")}
-                  className={`p-1.5 rounded ${editorMode === "write" ? "bg-white/20 text-white" : "text-zinc-500 hover:text-zinc-300"}`}
-                  title="Write Mode"
-                >
-                  <PenLine size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorMode("split")}
-                  className={`p-1.5 rounded hidden md:block ${editorMode === "split" ? "bg-white/20 text-white" : "text-zinc-500 hover:text-zinc-300"}`}
-                  title="Split Screen"
-                >
-                  <Columns2 size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorMode("preview")}
-                  className={`p-1.5 rounded ${editorMode === "preview" ? "bg-white/20 text-white" : "text-zinc-500 hover:text-zinc-300"}`}
-                  title="Preview Mode"
-                >
-                  <Eye size={13} />
-                </button>
+                {/* View Switcher */}
+                <div className="flex items-center gap-1 bg-black/40 p-1 rounded-lg border border-white/5">
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode("write")}
+                    className={`p-1.5 rounded ${editorMode === "write" ? "bg-white/20 text-white" : "text-zinc-500 hover:text-zinc-300"}`}
+                    title="Write Mode"
+                  >
+                    <PenLine size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode("split")}
+                    className={`p-1.5 rounded hidden md:block ${editorMode === "split" ? "bg-white/20 text-white" : "text-zinc-500 hover:text-zinc-300"}`}
+                    title="Split Screen"
+                  >
+                    <Columns2 size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode("preview")}
+                    className={`p-1.5 rounded ${editorMode === "preview" ? "bg-white/20 text-white" : "text-zinc-500 hover:text-zinc-300"}`}
+                    title="Preview Mode"
+                  >
+                    <Eye size={13} />
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Editor Workspace */}
-            <div className="flex-1 flex flex-col md:flex-row border-x border-b border-white/10 rounded-b-xl overflow-hidden min-h-[420px]">
+            {/* Editor Textarea & Live Markdown Preview Workspace */}
+            <div className="flex-1 flex flex-col md:flex-row border-x border-b border-white/10 rounded-b-xl overflow-hidden min-h-[460px]">
               {(editorMode === "write" || editorMode === "split") && (
                 <div className={`flex-1 flex flex-col ${editorMode === "split" ? "border-r border-white/10" : ""}`}>
                   <textarea
@@ -639,24 +1479,48 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
           </div>
         )}
 
-        {/* TAB: MANAGE POSTS */}
+        {/* ========================================================================= */}
+        {/* TAB: MANAGE POSTS (WITH DRAFT/PUBLISH FILTER & GROUP B STATUS BADGES)      */}
+        {/* ========================================================================= */}
         {activeTab === "manage" && (
           <div className="flex-1 flex flex-col">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
               <div>
                 <h1 className="text-2xl font-bold text-white tracking-tight">Published Entries</h1>
-                <p className="text-xs text-zinc-500 mt-1">Review, preview, edit, or purge articles from the live database.</p>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Review, edit, purge, or toggle draft/published status for articles in the database.
+                </p>
               </div>
 
-              <div className="relative w-full sm:w-64">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-                <input
-                  type="text"
-                  placeholder="Search articles..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-zinc-900 border border-white/10 rounded-lg pl-9 pr-3.5 py-2 text-sm text-white focus:outline-none focus:border-white/30"
-                />
+              <div className="flex flex-col sm:flex-row items-center gap-3">
+                {/* Filter Tabs */}
+                <div className="flex items-center bg-zinc-900 border border-white/10 p-1 rounded-lg text-xs font-medium w-full sm:w-auto">
+                  {(["all", "published", "drafts"] as const).map((filter) => (
+                    <button
+                      key={filter}
+                      onClick={() => setPostFilter(filter)}
+                      className={`px-3 py-1.5 rounded-md capitalize transition-colors ${
+                        postFilter === filter
+                          ? "bg-white/15 text-white font-semibold"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {filter}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Search Bar */}
+                <div className="relative w-full sm:w-64">
+                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    type="text"
+                    placeholder="Search articles..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full bg-zinc-900 border border-white/10 rounded-lg pl-9 pr-3.5 py-2 text-sm text-white focus:outline-none focus:border-white/30"
+                  />
+                </div>
               </div>
             </div>
 
@@ -666,7 +1530,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   <tr>
                     <th className="px-5 py-3.5">Title</th>
                     <th className="px-5 py-3.5 hidden md:table-cell">Slug</th>
-                    <th className="px-5 py-3.5 hidden sm:table-cell">Published</th>
+                    <th className="px-5 py-3.5">Status</th>
+                    <th className="px-5 py-3.5 hidden sm:table-cell">Date</th>
                     <th className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -676,33 +1541,64 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                       <td className="px-5 py-4 font-medium text-white">
                         <div className="flex items-center gap-2">
                           <span>{post.title}</span>
-                          <a
-                            href={`/blog/${post.slug}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-zinc-500 hover:text-indigo-400"
-                            title="Open live post"
-                          >
-                            <ExternalLink size={13} />
-                          </a>
+                          {post.published !== false && (
+                            <a
+                              href={`/blog/${post.slug}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-zinc-500 hover:text-indigo-400"
+                              title="Open live post"
+                            >
+                              <ExternalLink size={13} />
+                            </a>
+                          )}
                         </div>
                       </td>
                       <td className="px-5 py-4 text-zinc-500 font-mono text-xs hidden md:table-cell">
                         {post.slug}
                       </td>
+                      <td className="px-5 py-4">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                            post.published !== false
+                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                              : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              post.published !== false ? "bg-emerald-400" : "bg-amber-400"
+                            }`}
+                          />
+                          <span>{post.published !== false ? "Published" : "Draft"}</span>
+                        </span>
+                      </td>
                       <td className="px-5 py-4 text-zinc-500 text-xs hidden sm:table-cell">
                         {new Date(post.created_at).toLocaleDateString()}
                       </td>
                       <td className="px-5 py-4 text-right">
-                        <div className="flex justify-end gap-3 text-xs font-semibold">
+                        <div className="flex justify-end items-center gap-2.5 text-xs font-semibold">
+                          {post.published === false ? (
+                            <button
+                              type="button"
+                              onClick={() => togglePublishPost(post.slug, false)}
+                              className="px-2.5 py-1 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 rounded text-[11px] font-semibold transition-colors"
+                              title="Publish post immediately to live journal"
+                            >
+                              Publish Now
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => togglePublishPost(post.slug, true)}
+                              className="px-2 py-1 text-zinc-500 hover:text-amber-400 text-[11px] transition-colors"
+                              title="Move post to drafts"
+                            >
+                              Unpublish
+                            </button>
+                          )}
                           <button
-                            onClick={() => {
-                              setSlug(post.slug);
-                              setTitle(post.title || "");
-                              setExcerpt(post.excerpt || "");
-                              setContent(post.content || "");
-                              setActiveTab("write");
-                            }}
+                            onClick={() => loadPostForEdit(post)}
                             className="text-zinc-400 hover:text-white transition-colors"
                           >
                             Edit
@@ -719,7 +1615,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   ))}
                   {filteredPosts.length === 0 && (
                     <tr>
-                      <td colSpan={4} className="px-6 py-12 text-center text-zinc-500">
+                      <td colSpan={5} className="px-6 py-12 text-center text-zinc-500">
                         {searchQuery ? "No posts match your search query." : "No posts found."}
                       </td>
                     </tr>
@@ -730,24 +1626,175 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
           </div>
         )}
 
-        {/* TAB: SYSTEM CONTROL */}
-        {activeTab === "system" && (
-          <div className="flex-1 max-w-3xl">
-            <h1 className="text-2xl font-bold text-white tracking-tight mb-2">System Control Center</h1>
-            <p className="text-xs text-zinc-500 mb-8">
-              Toggle live maintenance overlays across the digital ecosystem without rebuilding.
-            </p>
+        {/* ========================================================================= */}
+        {/* TAB: MEDIA LIBRARY (GROUP A SUPERPOWER)                                   */}
+        {/* ========================================================================= */}
+        {activeTab === "media" && (
+          <div className="flex-1 flex flex-col">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+              <div>
+                <h1 className="text-2xl font-bold text-white tracking-tight">Media Library</h1>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Manage static assets and imagery hosted in the Supabase Storage <code className="text-zinc-400 font-mono">assets</code> bucket.
+                </p>
+              </div>
 
+              <div className="flex items-center gap-3">
+                <input
+                  type="file"
+                  ref={mediaAssetInputRef}
+                  onChange={handleMediaUpload}
+                  accept="image/*"
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => mediaAssetInputRef.current?.click()}
+                  disabled={isUploadingAsset}
+                  className="px-4 py-2 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-xs transition-colors flex items-center gap-2 disabled:opacity-50"
+                >
+                  {isUploadingAsset ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                  <span>{isUploadingAsset ? "Uploading..." : "Upload Asset"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={fetchMediaAssets}
+                  disabled={isLoadingMedia}
+                  className="p-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg transition-colors"
+                  title="Refresh Media Assets"
+                >
+                  <RefreshCw size={14} className={isLoadingMedia ? "animate-spin text-indigo-400" : ""} />
+                </button>
+              </div>
+            </div>
+
+            {/* Asset Search */}
+            <div className="mb-6 max-w-md">
+              <div className="relative">
+                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  placeholder="Filter assets by name..."
+                  value={mediaSearch}
+                  onChange={(e) => setMediaSearch(e.target.value)}
+                  className="w-full bg-zinc-900 border border-white/10 rounded-lg pl-9 pr-3.5 py-2 text-sm text-white focus:outline-none focus:border-white/30"
+                />
+              </div>
+            </div>
+
+            {/* Assets Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+              {mediaAssets
+                .filter((a) => (a.name || "").toLowerCase().includes(mediaSearch.toLowerCase()))
+                .map((asset) => (
+                  <div
+                    key={asset.path}
+                    className="bg-zinc-900/60 border border-white/5 rounded-xl overflow-hidden flex flex-col justify-between group hover:border-white/20 transition-all shadow-md"
+                  >
+                    <div className="aspect-video bg-black/50 relative overflow-hidden flex items-center justify-center border-b border-white/5">
+                      <img
+                        src={asset.url}
+                        alt={asset.name}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        loading="lazy"
+                      />
+                    </div>
+
+                    <div className="p-3.5 space-y-2">
+                      <div className="font-mono text-xs text-white truncate" title={asset.name}>
+                        {asset.name}
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-zinc-500 font-mono">
+                        <span>{asset.size ? `${Math.round(asset.size / 1024)} KB` : "Asset"}</span>
+                        <span>{asset.updated_at ? new Date(asset.updated_at).toLocaleDateString() : ""}</span>
+                      </div>
+
+                      <div className="pt-2 border-t border-white/5 flex items-center justify-between gap-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const markdown = `![${asset.name.replace(/\.[^/.]+$/, "")}](${asset.url})`;
+                            navigator.clipboard.writeText(markdown);
+                            setMessage(`Copied markdown tag for "${asset.name}"!`);
+                            setTimeout(() => setMessage(""), 3000);
+                          }}
+                          className="px-2 py-1 bg-white/5 hover:bg-white/15 text-zinc-300 hover:text-white rounded text-[11px] font-mono flex items-center gap-1 transition-colors"
+                          title="Copy Markdown image tag"
+                        >
+                          <Copy size={11} />
+                          <span>Copy MD</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            insertSnippet(`\n![${asset.name.replace(/\.[^/.]+$/, "")}](${asset.url})\n`, "", "");
+                            setActiveTab("write");
+                            setMessage(`Inserted "${asset.name}" into composer.`);
+                            setTimeout(() => setMessage(""), 3000);
+                          }}
+                          className="px-2 py-1 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 rounded text-[11px] font-semibold transition-colors"
+                          title="Insert image directly into article composer"
+                        >
+                          +Insert
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAsset(asset.path, asset.name)}
+                          className="p-1 text-zinc-500 hover:text-red-400 transition-colors"
+                          title="Delete asset from Supabase"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+              {mediaAssets.length === 0 && !isLoadingMedia && (
+                <div className="col-span-full py-16 text-center text-zinc-500 border border-dashed border-white/10 rounded-2xl">
+                  <ImageIcon size={32} className="mx-auto mb-3 opacity-40" />
+                  <p className="text-sm font-medium">No assets found in Supabase storage.</p>
+                  <p className="text-xs text-zinc-600 mt-1">Upload an image to start curating your media library.</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB: SYSTEM CONTROL & DEVOPS COMMAND CENTER (GROUP C SUPERPOWERS)         */}
+        {/* ========================================================================= */}
+        {activeTab === "system" && (
+          <div className="flex-1 max-w-4xl space-y-8">
+            <div>
+              <h1 className="text-2xl font-bold text-white tracking-tight mb-2">DevOps & Cloud Command Center</h1>
+              <p className="text-xs text-zinc-500">
+                Monitor database telemetry, trigger CI/CD deployment runs, and broadcast maintenance notices.
+              </p>
+            </div>
+
+            {/* Zero-Latency Maintenance Shields */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Portfolio Switch */}
               <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl flex flex-col justify-between">
                 <div>
                   <div className="flex justify-between items-center mb-4">
-                    <h3 className="text-white font-semibold">Portfolio Shield</h3>
-                    <span className={`w-2.5 h-2.5 rounded-full ${maintenanceMode ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.6)]" : "bg-emerald-400"}`} />
+                    <h3 className="text-white font-semibold flex items-center gap-2">
+                      <Globe size={16} className="text-indigo-400" />
+                      Portfolio Shield
+                    </h3>
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        maintenanceMode ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.6)]" : "bg-emerald-400"
+                      }`}
+                    />
                   </div>
                   <p className="text-xs text-zinc-400 leading-relaxed mb-6">
-                    Controls the zero-latency maintenance overlay on <code className="text-zinc-300">adhi.is-a.dev</code>.
+                    Controls the zero-latency maintenance overlay on <code className="text-zinc-300 font-mono">adhi.is-a.dev</code>.
                   </p>
                 </div>
                 <button
@@ -762,15 +1809,22 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 </button>
               </div>
 
-              {/* Blog Switch */}
+              {/* Journal Switch */}
               <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl flex flex-col justify-between">
                 <div>
                   <div className="flex justify-between items-center mb-4">
-                    <h3 className="text-white font-semibold">Journal Shield</h3>
-                    <span className={`w-2.5 h-2.5 rounded-full ${blogMaintenanceMode ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.6)]" : "bg-emerald-400"}`} />
+                    <h3 className="text-white font-semibold flex items-center gap-2">
+                      <Terminal size={16} className="text-indigo-400" />
+                      Journal Shield
+                    </h3>
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${
+                        blogMaintenanceMode ? "bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.6)]" : "bg-emerald-400"
+                      }`}
+                    />
                   </div>
                   <p className="text-xs text-zinc-400 leading-relaxed mb-6">
-                    Controls the zero-latency maintenance overlay on <code className="text-zinc-300">blog.adhi.is-a.dev</code>.
+                    Controls the zero-latency maintenance overlay on <code className="text-zinc-300 font-mono">blog.adhi.is-a.dev</code>.
                   </p>
                 </div>
                 <button
@@ -785,10 +1839,173 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 </button>
               </div>
             </div>
+
+            {/* Custom Maintenance Notice Broadcaster (Group C) */}
+            <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Sparkles size={18} className="text-amber-400" />
+                  <div>
+                    <h3 className="text-white font-semibold text-sm">Live Maintenance Notice Broadcaster</h3>
+                    <p className="text-xs text-zinc-500">
+                      Broadcast custom operational messages directly to visitors viewing the maintenance screen.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={saveBroadcastNotice}
+                  disabled={isSavingNotice}
+                  className="px-4 py-2 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                >
+                  {isSavingNotice ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                  <span>Broadcast Notice</span>
+                </button>
+              </div>
+
+              <textarea
+                value={broadcastMessage}
+                onChange={(e) => setBroadcastMessage(e.target.value)}
+                placeholder="e.g. Upgrading PostgreSQL indices and profiling sub-10ms response latency. Reading access resumes at 23:00 IST."
+                rows={2}
+                className="w-full bg-zinc-950 border border-white/10 rounded-lg p-3 text-white text-xs font-mono focus:outline-none focus:border-white/30 resize-none"
+              />
+
+              {broadcastMessage && (
+                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg text-xs text-amber-300 flex items-start gap-2">
+                  <Info size={14} className="mt-0.5 flex-shrink-0" />
+                  <div>
+                    <div className="font-semibold">Live Visitor Banner Preview:</div>
+                    <div className="mt-0.5 font-mono">{broadcastMessage}</div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* GitHub Actions CI/CD Deployment Trigger & Status (Group C) */}
+            <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Server size={18} className="text-indigo-400" />
+                  <div>
+                    <h3 className="text-white font-semibold text-sm">GitHub Actions CI/CD Command Center</h3>
+                    <p className="text-xs text-zinc-500">
+                      One-click repository deployments, static Turbopack builds, and workflow status.
+                    </p>
+                  </div>
+                </div>
+
+                <a
+                  href="https://github.com/developeradhi/blog/actions"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                >
+                  <ExternalLink size={13} />
+                  <span>View GitHub Actions</span>
+                </a>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
+                <div className="bg-black/40 border border-white/5 p-3.5 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between text-zinc-400">
+                    <span>Repository:</span>
+                    <a
+                      href="https://github.com/developeradhi/blog"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-white hover:underline flex items-center gap-1"
+                    >
+                      developeradhi/blog <ExternalLink size={11} />
+                    </a>
+                  </div>
+                  <div className="flex items-center justify-between text-zinc-400">
+                    <span>Target Branch:</span>
+                    <span className="text-emerald-400 font-semibold">main</span>
+                  </div>
+                  <div className="flex items-center justify-between text-zinc-400">
+                    <span>Turbopack Engine:</span>
+                    <span className="text-indigo-300">Next.js 16 Static Export</span>
+                  </div>
+                </div>
+
+                <div className="bg-black/40 border border-white/5 p-3.5 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between text-zinc-400">
+                    <span>Portfolio Host:</span>
+                    <a
+                      href="https://github.com/developeradhi/developeradhi.github.io"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-white hover:underline flex items-center gap-1"
+                    >
+                      developeradhi.github.io <ExternalLink size={11} />
+                    </a>
+                  </div>
+                  <div className="flex items-center justify-between text-zinc-400">
+                    <span>Deployment Pipeline:</span>
+                    <span className="text-emerald-400 font-semibold">GitHub Pages Edge</span>
+                  </div>
+                  <div className="flex items-center justify-between text-zinc-400">
+                    <span>Lighthouse Target:</span>
+                    <span className="text-emerald-400">95-100 Across All Categories</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Supabase Database & Storage Inspector (Group C) */}
+            <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Database size={18} className="text-emerald-400" />
+                  <div>
+                    <h3 className="text-white font-semibold text-sm">Supabase Database & Storage Inspector</h3>
+                    <p className="text-xs text-zinc-500">
+                      Live connection status, database tables telemetry, and storage quota health.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={pingDatabase}
+                  disabled={isPingingDb}
+                  className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors"
+                >
+                  <RefreshCw size={12} className={isPingingDb ? "animate-spin text-indigo-400" : ""} />
+                  <span>Ping Latency</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+                <div className="bg-black/40 border border-white/5 p-3 rounded-xl">
+                  <div className="text-zinc-500 text-[10px] uppercase">Database Roundtrip</div>
+                  <div className="text-lg font-bold text-emerald-400 mt-1">
+                    {dbLatency !== null ? `${dbLatency}ms` : "Active"}
+                  </div>
+                </div>
+
+                <div className="bg-black/40 border border-white/5 p-3 rounded-xl">
+                  <div className="text-zinc-500 text-[10px] uppercase">Total Blog Posts</div>
+                  <div className="text-lg font-bold text-white mt-1">{existingPosts.length}</div>
+                </div>
+
+                <div className="bg-black/40 border border-white/5 p-3 rounded-xl">
+                  <div className="text-zinc-500 text-[10px] uppercase">Storage Bucket</div>
+                  <div className="text-lg font-bold text-indigo-300 mt-1">{storageCount} assets</div>
+                </div>
+
+                <div className="bg-black/40 border border-white/5 p-3 rounded-xl">
+                  <div className="text-zinc-500 text-[10px] uppercase">RLS Security Status</div>
+                  <div className="text-lg font-bold text-emerald-400 mt-1">Enforced</div>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
-        {/* TAB: SECURITY & 2FA */}
+        {/* ========================================================================= */}
+        {/* TAB: SECURITY & 2FA MANAGEMENT                                            */}
+        {/* ========================================================================= */}
         {activeTab === "security" && (
           <div className="flex-1 max-w-3xl">
             <h1 className="text-2xl font-bold text-white tracking-tight mb-2">Security & 2FA</h1>
@@ -800,7 +2017,9 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               <div className="flex items-center gap-4 mb-6">
                 <div
                   className={`w-12 h-12 rounded-xl flex items-center justify-center ${
-                    totpEnrolled ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30" : "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                    totpEnrolled
+                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                      : "bg-amber-500/15 text-amber-400 border border-amber-500/30"
                   }`}
                 >
                   <ShieldCheck size={24} />
@@ -808,7 +2027,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 <div>
                   <h2 className="text-base font-bold text-white">Time-based One-Time Password (TOTP)</h2>
                   <p className="text-xs text-zinc-400 mt-0.5">
-                    Status: {totpEnrolled ? (
+                    Status:{" "}
+                    {totpEnrolled ? (
                       <span className="text-emerald-400 font-semibold">Active & Enforced (AAL2)</span>
                     ) : (
                       <span className="text-amber-400 font-semibold">Setup Recommended</span>
@@ -843,7 +2063,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                         <p className="text-sm text-zinc-400">
                           Scan the QR code with your authenticator, or manually enter the key below:
                         </p>
-                        
+
                         {totpSecret && (
                           <div className="flex items-center gap-2 bg-black/50 border border-white/10 rounded-lg p-2.5 font-mono text-xs text-zinc-300">
                             <span className="truncate flex-1 select-all">{totpSecret}</span>
@@ -855,8 +2075,9 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                                 setTimeout(() => setCopiedSecret(false), 2000);
                               }}
                               className="text-zinc-400 hover:text-white"
+                              title="Copy Secret"
                             >
-                              <Copy size={14} />
+                              {copiedSecret ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
                             </button>
                           </div>
                         )}
