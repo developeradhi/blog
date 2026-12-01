@@ -118,6 +118,7 @@ const jsonLd = {
 import MaintenanceOverlay from "@/components/MaintenanceOverlay";
 import CookieConsent from "@/components/CookieConsent";
 import SiteShell from "@/components/SiteShell";
+import BlogVisitorTracker from "@/components/BlogVisitorTracker";
 
 export default function RootLayout({
   children,
@@ -157,6 +158,7 @@ export default function RootLayout({
       </head>
       <body className="antialiased min-h-screen flex flex-col bg-zinc-950 text-zinc-300 selection:bg-zinc-100 selection:text-zinc-950">
         <MaintenanceOverlay />
+        <BlogVisitorTracker />
         <SiteShell>
           {children}
         </SiteShell>

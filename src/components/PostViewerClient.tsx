@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import LinkedInComments from "@/components/LinkedInComments";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import MarkdownRenderer from "@/components/MarkdownRenderer";
+import { extractTagsAndCleanContent } from "@/lib/tags";
 
 export type PostViewerProps = {
   initialTitle: string;
@@ -13,21 +13,25 @@ export type PostViewerProps = {
   initialExcerpt: string;
   initialContentHtml?: string;
   initialRawContent?: string;
+  initialTags?: string[];
   slug: string;
 };
 
 export default function PostViewerClient({
   initialTitle,
   initialDate,
-  initialExcerpt,
   initialContentHtml,
   initialRawContent,
+  initialTags,
   slug,
 }: PostViewerProps) {
+  const initialParsed = extractTagsAndCleanContent(initialRawContent || "");
   const [title, setTitle] = useState(initialTitle);
   const [date, setDate] = useState(initialDate);
-  const [rawContent, setRawContent] = useState(initialRawContent || "");
-  const [isUsingLiveContent, setIsUsingLiveContent] = useState(!initialContentHtml);
+  const [rawContent, setRawContent] = useState(initialParsed.cleanContent);
+  const [tags, setTags] = useState<string[]>(
+    initialTags && initialTags.length > 0 ? initialTags : initialParsed.tags
+  );
 
   useEffect(() => {
     const fetchLatestPost = async () => {
@@ -42,10 +46,9 @@ export default function PostViewerClient({
           setTitle(data.title);
           setDate(data.created_at);
           if (data.content) {
-            // Strip any internal metadata comment
-            const cleanContent = data.content.replace(/<!-- meta-tags: .*? -->\n?/, "");
-            setRawContent(cleanContent);
-            setIsUsingLiveContent(true);
+            const parsed = extractTagsAndCleanContent(data.content);
+            setRawContent(parsed.cleanContent);
+            if (parsed.tags.length > 0) setTags(parsed.tags);
           }
         }
       } catch {
@@ -55,7 +58,6 @@ export default function PostViewerClient({
 
     fetchLatestPost();
 
-    // Subscribe to realtime updates for this specific article
     const channel = supabase
       .channel(`realtime:post:${slug}`)
       .on(
@@ -71,9 +73,9 @@ export default function PostViewerClient({
             const updated = payload.new as any;
             setTitle(updated.title);
             if (updated.content) {
-              const clean = updated.content.replace(/<!-- meta-tags: .*? -->\n?/, "");
-              setRawContent(clean);
-              setIsUsingLiveContent(true);
+              const parsed = extractTagsAndCleanContent(updated.content);
+              setRawContent(parsed.cleanContent);
+              setTags(parsed.tags);
             }
           }
         }
@@ -97,7 +99,7 @@ export default function PostViewerClient({
         <h1 className="text-2xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white leading-tight">
           {title}
         </h1>
-        <div className="flex items-center gap-3 text-xs sm:text-sm text-neutral-500 font-mono mt-1 sm:mt-2">
+        <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-neutral-500 font-mono mt-1 sm:mt-2">
           <time dateTime={date}>
             {new Date(date).toLocaleDateString("en-US", {
               month: "long",
@@ -105,13 +107,27 @@ export default function PostViewerClient({
               year: "numeric",
             })}
           </time>
+          {tags.length > 0 && (
+            <>
+              <span>&bull;</span>
+              <div className="flex flex-wrap gap-1.5">
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="text-[11px] px-2 py-0.5 rounded bg-white/5 border border-white/10 text-zinc-300"
+                  >
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </header>
 
-      {/* Article Content: Live ReactMarkdown or pre-rendered HTML */}
-      {isUsingLiveContent && rawContent ? (
+      {rawContent ? (
         <div className="prose prose-invert prose-emerald max-w-none prose-headings:font-bold prose-a:text-emerald-500 hover:prose-a:text-emerald-400 prose-pre:bg-neutral-900 prose-pre:border prose-pre:border-neutral-800 prose-pre:overflow-x-auto prose-pre:max-w-full break-words text-sm sm:text-base leading-relaxed">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{rawContent}</ReactMarkdown>
+          <MarkdownRenderer content={rawContent} />
         </div>
       ) : (
         <div
@@ -120,7 +136,6 @@ export default function PostViewerClient({
         />
       )}
 
-      {/* LinkedIn Style Comments */}
       <LinkedInComments slug={slug} />
     </article>
   );

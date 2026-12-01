@@ -18,7 +18,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const postData = await getPostData(resolvedParams.slug);
   if (!postData) return { title: "Post Not Found | Adarsh B A" };
 
-  const url = `https://blog.adhi.is-a.dev/blog/${postData.slug}`;
+  const url = `https://blog.adhi.is-a.dev/${postData.slug}`;
 
   return {
     title: `${postData.title} | Adarsh B A`,
@@ -60,7 +60,7 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
   try {
     postData = await getPostData(resolvedParams.slug);
     if (!postData) notFound();
-  } catch (e) {
+  } catch {
     notFound();
   }
 
@@ -73,7 +73,7 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
     dateModified: postData.date,
     mainEntityOfPage: {
       "@type": "WebPage",
-      "@id": `https://blog.adhi.is-a.dev/blog/${postData.slug}`,
+      "@id": `https://blog.adhi.is-a.dev/${postData.slug}`,
     },
     author: {
       "@type": "Person",
@@ -98,6 +98,8 @@ export default async function BlogPost({ params }: { params: Promise<{ slug: str
         initialTitle={postData.title}
         initialDate={postData.date}
         initialExcerpt={postData.excerpt}
+        initialRawContent={postData.rawContent}
+        initialTags={postData.tags}
         initialContentHtml={postData.contentHtml}
         slug={postData.slug}
       />

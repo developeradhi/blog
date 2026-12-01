@@ -15,19 +15,28 @@ export default function NotFound() {
     if (typeof window === "undefined") return;
 
     const path = window.location.pathname;
-    const match = path.match(/^\/blog\/([^/]+)/);
 
-    if (match && match[1]) {
-      const dynamicSlug = match[1];
-      setSlug(dynamicSlug);
+    // Redirect legacy /blog/<slug> URLs cleanly to /<slug>
+    const legacyMatch = path.match(/^\/blog\/([^/]+)\/?$/);
+    if (legacyMatch && legacyMatch[1]) {
+      window.location.replace(`/${legacyMatch[1]}`);
+      return;
+    }
 
-      // Attempt to load this dynamic post from Supabase
+    // Match root-level /<slug> (excluding reserved system paths)
+    const rootMatch = path.match(/^\/([^/]+)\/?$/);
+    const candidateSlug = rootMatch?.[1];
+    const reserved = new Set(["nexus", "robots.txt", "sitemap.xml", "llms.txt", "404", "404.html"]);
+
+    if (candidateSlug && !reserved.has(candidateSlug)) {
+      setSlug(candidateSlug);
+
       const loadPost = async () => {
         try {
           const { data, error } = await supabase
             .from("blog_posts")
             .select("*")
-            .eq("slug", dynamicSlug)
+            .eq("slug", candidateSlug)
             .neq("published", false)
             .maybeSingle();
 
@@ -47,7 +56,6 @@ export default function NotFound() {
     }
   }, []);
 
-  // If loading a potential blog article via SPA routing
   if (slug && isLoading) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center gap-3 text-white">
@@ -59,7 +67,6 @@ export default function NotFound() {
     );
   }
 
-  // If article was dynamically found in Supabase
   if (postData) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-8">
@@ -74,19 +81,18 @@ export default function NotFound() {
     );
   }
 
-  // True 404
   return (
     <div className="min-h-[70vh] flex flex-col items-center justify-center text-center px-4">
-      <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-semibold tracking-wide uppercase mb-6 font-mono">
-        404 &bull; Transmission Interrupted
-      </div>
+      <p className="text-xs font-mono text-zinc-500 uppercase tracking-widest mb-3">
+        404
+      </p>
 
-      <h1 className="text-4xl sm:text-6xl font-extrabold text-white tracking-tight mb-4">
-        Entry Not Found
+      <h1 className="text-3xl sm:text-5xl font-bold text-white tracking-tight mb-3">
+        Page not found
       </h1>
 
       <p className="text-zinc-400 text-sm sm:text-base max-w-md mx-auto leading-relaxed mb-8">
-        The requested article does not exist or has been archived. Check the live journal directory for available research entries.
+        This post doesn&apos;t exist, was moved, or is currently saved as a draft.
       </p>
 
       <div className="flex items-center gap-3">
@@ -95,7 +101,7 @@ export default function NotFound() {
           className="inline-flex items-center gap-2 bg-white hover:bg-zinc-200 text-black font-semibold text-xs sm:text-sm px-5 py-2.5 rounded-lg transition-colors"
         >
           <ArrowLeft size={16} />
-          <span>Return to Journal</span>
+          <span>Back to Journal</span>
         </Link>
 
         <a

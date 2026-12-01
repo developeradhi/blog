@@ -10,19 +10,27 @@ export default function MaintenanceOverlay() {
   const [broadcastNotice, setBroadcastNotice] = useState("");
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const notice = localStorage.getItem("nexus_maintenance_broadcast") || "";
-      setBroadcastNotice(notice);
-    }
-
-    // Check maintenance status in Supabase
+    // Check maintenance status and broadcast notice in Supabase
     const checkStatus = async () => {
       try {
-        const { data } = await supabase
-          .from("site_settings")
-          .select("blog_maintenance_mode")
-          .eq("id", 1)
-          .single();
+        const [{ data }, { data: noticeData }] = await Promise.all([
+          supabase
+            .from("site_settings")
+            .select("blog_maintenance_mode")
+            .eq("id", 1)
+            .single(),
+          supabase
+            .from("blog_comments")
+            .select("content")
+            .eq("post_slug", "__nexus_maintenance_notice__")
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        ]);
+
+        if (noticeData && typeof noticeData.content === "string") {
+          setBroadcastNotice(noticeData.content.trim());
+        }
 
         if (data?.blog_maintenance_mode) {
           setIsMaintenance(true);

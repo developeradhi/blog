@@ -2,8 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import MarkdownRenderer from "@/components/MarkdownRenderer";
 import {
   PenLine,
   Files,
@@ -74,6 +73,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const [isLoadingMedia, setIsLoadingMedia] = useState(false);
   const [isUploadingAsset, setIsUploadingAsset] = useState(false);
   const [mediaSearch, setMediaSearch] = useState("");
+  const [bucketMissing, setBucketMissing] = useState(false);
 
   // Group B: Social Preview Drawer
   const [showSocialPreview, setShowSocialPreview] = useState(false);
@@ -87,6 +87,10 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const [dbLatency, setDbLatency] = useState<number | null>(null);
   const [isPingingDb, setIsPingingDb] = useState(false);
   const [storageCount, setStorageCount] = useState<number>(0);
+  const [ghRuns, setGhRuns] = useState<any[]>([]);
+  const [isLoadingRuns, setIsLoadingRuns] = useState(false);
+  const [ghToken, setGhToken] = useState("");
+  const [isTriggeringDeploy, setIsTriggeringDeploy] = useState(false);
 
   // 2FA State
   const [totpQR, setTotpQR] = useState("");
@@ -109,12 +113,100 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     checkTotpEnrolled();
     pingDatabase();
     fetchMediaAssets();
+    fetchBroadcastNotice();
+    fetchGithubRuns();
 
+    if (typeof window !== "undefined") {
+      const savedToken = localStorage.getItem("nexus_gh_pat") || "";
+      if (savedToken) setGhToken(savedToken);
+    }
+  }, []);
+
+  const fetchBroadcastNotice = async () => {
+    try {
+      const { data, error } = await supabase
+        .from("blog_comments")
+        .select("content")
+        .eq("post_slug", "__nexus_maintenance_notice__")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!error && data && typeof data.content === "string") {
+        setBroadcastMessage(data.content);
+        return;
+      }
+    } catch {
+      // Fallback to localStorage
+    }
     if (typeof window !== "undefined") {
       const savedNotice = localStorage.getItem("nexus_maintenance_broadcast") || "";
       setBroadcastMessage(savedNotice);
     }
-  }, []);
+  };
+
+  const fetchGithubRuns = async () => {
+    setIsLoadingRuns(true);
+    try {
+      const res = await fetch("https://api.github.com/repos/developeradhi/blog/actions/runs?per_page=4");
+      if (res.ok) {
+        const data = await res.json();
+        setGhRuns(data.workflow_runs || []);
+      }
+    } catch {
+      // Ignore network errors
+    } finally {
+      setIsLoadingRuns(false);
+    }
+  };
+
+  const triggerGithubDeploy = async () => {
+    const token = ghToken.trim();
+    if (!token) {
+      setIsError(true);
+      setMessage("Enter a GitHub Personal Access Token (with Actions write scope) to trigger a 1-click rebuild.");
+      return;
+    }
+
+    if (typeof window !== "undefined") {
+      localStorage.setItem("nexus_gh_pat", token);
+    }
+
+    setIsTriggeringDeploy(true);
+    setMessage("");
+    setIsError(false);
+
+    try {
+      const res = await fetch(
+        "https://api.github.com/repos/developeradhi/blog/actions/workflows/nextjs.yml/dispatches",
+        {
+          method: "POST",
+          headers: {
+            Accept: "application/vnd.github+json",
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ ref: "main" }),
+        }
+      );
+
+      if (res.status === 204 || res.ok) {
+        setIsError(false);
+        setMessage("GitHub Actions rebuild triggered on main! Status will refresh shortly.");
+        setTimeout(fetchGithubRuns, 3500);
+        setTimeout(() => setMessage(""), 4500);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setIsError(true);
+        setMessage(`GitHub dispatch failed (${res.status}): ${errData.message || "Check token permissions."}`);
+      }
+    } catch (err: any) {
+      setIsError(true);
+      setMessage("Failed to reach GitHub API: " + (err.message || err));
+    } finally {
+      setIsTriggeringDeploy(false);
+    }
+  };
 
   // ----------------------------------------------------
   // TELEMETRY & SETTINGS
@@ -161,15 +253,29 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const fetchMediaAssets = async () => {
     setIsLoadingMedia(true);
     try {
-      const { data: postsAssets } = await supabase.storage.from("assets").list("posts", {
-        limit: 100,
-        sortBy: { column: "created_at", order: "desc" },
-      });
+      const [{ data: postsAssets, error: postsErr }, { data: rootAssets, error: rootErr }] =
+        await Promise.all([
+          supabase.storage.from("assets").list("posts", {
+            limit: 100,
+            sortBy: { column: "created_at", order: "desc" },
+          }),
+          supabase.storage.from("assets").list("", {
+            limit: 100,
+            sortBy: { column: "created_at", order: "desc" },
+          }),
+        ]);
 
-      const { data: rootAssets } = await supabase.storage.from("assets").list("", {
-        limit: 100,
-        sortBy: { column: "created_at", order: "desc" },
-      });
+      if (
+        postsErr?.message?.toLowerCase().includes("bucket") ||
+        rootErr?.message?.toLowerCase().includes("bucket")
+      ) {
+        setBucketMissing(true);
+        setMediaAssets([]);
+        setStorageCount(0);
+        return;
+      }
+
+      setBucketMissing(false);
 
       const formattedAssets: any[] = [];
 
@@ -298,11 +404,12 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const raw = event.target?.result as string;
-      if (!raw) return;
+      const rawInput = event.target?.result as string;
+      if (!rawInput) return;
+      const raw = rawInput.replace(/\r\n/g, "\n");
 
       // Extract frontmatter if present
-      const fmMatch = raw.match(/^---\s*([\s\S]*?)\s*---\s*([\s\S]*)$/);
+      const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
 
       if (fmMatch) {
         const fmText = fmMatch[1];
@@ -641,15 +748,35 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
   const saveBroadcastNotice = async () => {
     setIsSavingNotice(true);
+    const trimmed = broadcastMessage.trim();
     try {
       if (typeof window !== "undefined") {
-        localStorage.setItem("nexus_maintenance_broadcast", broadcastMessage.trim());
+        localStorage.setItem("nexus_maintenance_broadcast", trimmed);
       }
-      setIsError(false);
-      setMessage("Maintenance announcement broadcasted to overlay monitors!");
-      setTimeout(() => setMessage(""), 3500);
-    } catch {
-      // Ignore
+
+      const { error } = await supabase.from("blog_comments").insert([
+        {
+          post_slug: "__nexus_maintenance_notice__",
+          user_name: "Nexus OS",
+          content: trimmed,
+        },
+      ]);
+
+      if (error) {
+        setIsError(true);
+        setMessage("Database broadcast failed: " + error.message);
+      } else {
+        setIsError(false);
+        setMessage(
+          trimmed
+            ? "Maintenance announcement broadcasted globally to both Portfolio & Blog!"
+            : "Custom maintenance notice cleared. Reverted to default message."
+        );
+      }
+      setTimeout(() => setMessage(""), 4000);
+    } catch (err: any) {
+      setIsError(true);
+      setMessage("Broadcast error: " + (err.message || err));
     } finally {
       setIsSavingNotice(false);
     }
@@ -1469,7 +1596,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               {(editorMode === "preview" || editorMode === "split") && (
                 <div className="flex-1 bg-zinc-900/30 p-6 overflow-y-auto prose prose-invert prose-sm max-w-none">
                   {content ? (
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+                    <MarkdownRenderer content={content} />
                   ) : (
                     <p className="text-zinc-600 italic">Live markdown preview will render here...</p>
                   )}
@@ -1543,7 +1670,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                           <span>{post.title}</span>
                           {post.published !== false && (
                             <a
-                              href={`/blog/${post.slug}`}
+                              href={`/${post.slug}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-zinc-500 hover:text-indigo-400"
@@ -1755,10 +1882,23 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 ))}
 
               {mediaAssets.length === 0 && !isLoadingMedia && (
-                <div className="col-span-full py-16 text-center text-zinc-500 border border-dashed border-white/10 rounded-2xl">
+                <div className="col-span-full py-16 text-center text-zinc-500 border border-dashed border-white/10 rounded-2xl px-6">
                   <ImageIcon size={32} className="mx-auto mb-3 opacity-40" />
-                  <p className="text-sm font-medium">No assets found in Supabase storage.</p>
-                  <p className="text-xs text-zinc-600 mt-1">Upload an image to start curating your media library.</p>
+                  {bucketMissing ? (
+                    <>
+                      <p className="text-sm font-semibold text-amber-400">
+                        Supabase Storage bucket &quot;assets&quot; not found
+                      </p>
+                      <p className="text-xs text-zinc-400 mt-1.5 max-w-md mx-auto">
+                        Create a public bucket named <code className="text-white font-mono">assets</code> in your Supabase Dashboard &rarr; Storage to enable direct file uploads.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-sm font-medium">No assets found in Supabase storage.</p>
+                      <p className="text-xs text-zinc-600 mt-1">Upload an image to start curating your media library.</p>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -1884,72 +2024,107 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
             {/* GitHub Actions CI/CD Deployment Trigger & Status (Group C) */}
             <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <Server size={18} className="text-indigo-400" />
                   <div>
                     <h3 className="text-white font-semibold text-sm">GitHub Actions CI/CD Command Center</h3>
                     <p className="text-xs text-zinc-500">
-                      One-click repository deployments, static Turbopack builds, and workflow status.
+                      Live workflow telemetry and 1-click static rebuild trigger for GitHub Pages.
                     </p>
                   </div>
                 </div>
 
-                <a
-                  href="https://github.com/developeradhi/blog/actions"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
-                >
-                  <ExternalLink size={13} />
-                  <span>View GitHub Actions</span>
-                </a>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={fetchGithubRuns}
+                    disabled={isLoadingRuns}
+                    className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 font-mono rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                    title="Refresh GitHub Actions status"
+                  >
+                    <RefreshCw size={12} className={isLoadingRuns ? "animate-spin text-indigo-400" : ""} />
+                    <span>Refresh</span>
+                  </button>
+                  <a
+                    href="https://github.com/developeradhi/blog/actions"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
+                  >
+                    <ExternalLink size={13} />
+                    <span>Actions Console</span>
+                  </a>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
-                <div className="bg-black/40 border border-white/5 p-3.5 rounded-xl space-y-2">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Repository:</span>
-                    <a
-                      href="https://github.com/developeradhi/blog"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-white hover:underline flex items-center gap-1"
-                    >
-                      developeradhi/blog <ExternalLink size={11} />
-                    </a>
-                  </div>
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Target Branch:</span>
-                    <span className="text-emerald-400 font-semibold">main</span>
-                  </div>
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Turbopack Engine:</span>
-                    <span className="text-indigo-300">Next.js 16 Static Export</span>
-                  </div>
-                </div>
+              {/* 1-Click Rebuild Trigger */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 bg-black/40 border border-white/5 p-3.5 rounded-xl">
+                <input
+                  type="password"
+                  value={ghToken}
+                  onChange={(e) => setGhToken(e.target.value)}
+                  placeholder="Optional GitHub PAT (saved locally in browser) for 1-click rebuild..."
+                  className="flex-1 bg-zinc-950 border border-white/10 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={triggerGithubDeploy}
+                  disabled={isTriggeringDeploy}
+                  className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-black font-bold rounded-lg text-xs transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  {isTriggeringDeploy ? <Loader2 size={13} className="animate-spin" /> : <Server size={13} />}
+                  <span>{isTriggeringDeploy ? "Dispatching..." : "Trigger Rebuild"}</span>
+                </button>
+              </div>
 
-                <div className="bg-black/40 border border-white/5 p-3.5 rounded-xl space-y-2">
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Portfolio Host:</span>
-                    <a
-                      href="https://github.com/developeradhi/developeradhi.github.io"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-white hover:underline flex items-center gap-1"
-                    >
-                      developeradhi.github.io <ExternalLink size={11} />
-                    </a>
-                  </div>
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Deployment Pipeline:</span>
-                    <span className="text-emerald-400 font-semibold">GitHub Pages Edge</span>
-                  </div>
-                  <div className="flex items-center justify-between text-zinc-400">
-                    <span>Lighthouse Target:</span>
-                    <span className="text-emerald-400">95-100 Across All Categories</span>
-                  </div>
+              {/* Live Workflow Runs */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+                  Recent Blog Deployments
                 </div>
+                {ghRuns.length > 0 ? (
+                  <div className="divide-y divide-white/5 bg-black/40 border border-white/5 rounded-xl overflow-hidden">
+                    {ghRuns.map((run) => {
+                      const isSuccess = run.conclusion === "success";
+                      const isRunning = run.status === "in_progress" || run.status === "queued";
+                      return (
+                        <a
+                          key={run.id}
+                          href={run.html_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center justify-between px-4 py-2.5 hover:bg-white/5 transition-colors text-xs"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                                isRunning
+                                  ? "bg-amber-400 animate-pulse"
+                                  : isSuccess
+                                  ? "bg-emerald-400"
+                                  : "bg-red-400"
+                              }`}
+                            />
+                            <span className="text-zinc-200 font-medium truncate">
+                              {run.display_title || run.name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3 text-[11px] font-mono text-zinc-500 flex-shrink-0 ml-3">
+                            <span className={isSuccess ? "text-emerald-400" : isRunning ? "text-amber-400" : "text-red-400"}>
+                              {isRunning ? run.status : run.conclusion || run.status}
+                            </span>
+                            <span>{new Date(run.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="text-xs text-zinc-500 font-mono bg-black/40 border border-white/5 p-3 rounded-xl">
+                    {isLoadingRuns ? "Fetching live workflow runs..." : "Click Refresh to load recent GitHub Actions runs."}
+                  </div>
+                )}
               </div>
             </div>
 

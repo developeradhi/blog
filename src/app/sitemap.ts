@@ -6,7 +6,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const posts = await getSortedPostsData();
   
   const postUrls = posts.map((post) => ({
-    url: `https://blog.adhi.is-a.dev/blog/${post.slug}`,
+    url: `https://blog.adhi.is-a.dev/${post.slug}`,
     lastModified: new Date(post.date),
     changeFrequency: 'weekly' as const,
     priority: 0.8,

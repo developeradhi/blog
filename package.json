@@ -16,6 +16,7 @@
     "cookie": "^2.0.1",
     "date-fns": "^4.4.0",
     "gray-matter": "^4.0.3",
+    "katex": "^0.19.1",
     "lucide-react": "^1.47.0",
     "next": "16.3.1",
     "next-mdx-remote": "^6.0.0",
@@ -23,10 +24,12 @@
     "react-dom": "19.2.8",
     "react-markdown": "^10.1.0",
     "recharts": "^3.11.3",
+    "rehype-katex": "^7.0.1",
     "rehype-pretty-code": "^0.14.5",
     "remark": "^15.0.1",
     "remark-gfm": "^4.0.1",
     "remark-html": "^16.0.1",
+    "remark-math": "^6.0.0",
     "shiki": "^4.4.3"
   },
   "devDependencies": {

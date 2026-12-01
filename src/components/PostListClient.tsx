@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, BookOpen, Clock, Sparkles } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { extractTagsAndCleanContent } from "@/lib/tags";
 
 export type BlogPostItem = {
   slug: string;
@@ -22,7 +23,6 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
 
   const fetchLivePosts = async () => {
     try {
-      // Query published posts: includes published=true and legacy null rows (only excludes explicit drafts)
       const { data, error } = await supabase
         .from("blog_posts")
         .select("*")
@@ -38,10 +38,8 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
   };
 
   useEffect(() => {
-    // 1. Initial live sync upon mounting
     fetchLivePosts();
 
-    // 2. Real-time subscription to Supabase changes on blog_posts table
     const channel = supabase
       .channel("realtime:public:blog_posts")
       .on(
@@ -62,8 +60,8 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
 
   const calculateReadingTime = (post: BlogPostItem) => {
     if (post.reading_time) return `${post.reading_time} min read`;
-    const text = post.content || post.excerpt || "";
-    const words = text.trim().split(/\s+/).filter(Boolean).length;
+    const { cleanContent } = extractTagsAndCleanContent(post.content || post.excerpt || "");
+    const words = cleanContent.trim().split(/\s+/).filter(Boolean).length;
     return `${Math.max(1, Math.ceil(words / 200))} min read`;
   };
 
@@ -84,40 +82,56 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
         {posts && posts.length > 0 ? (
-          posts.map((post) => (
-            <Link key={post.slug} href={`/blog/${post.slug}`} className="group block h-full">
-              <article className="glass-panel rounded-2xl sm:rounded-3xl p-5 sm:p-8 h-full transition-all duration-300 hover:bg-white/[0.02] hover:-translate-y-1 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center gap-3 text-xs font-medium text-slate-500 mb-3 sm:mb-4 font-mono">
-                    <time dateTime={post.created_at}>
-                      {new Date(post.created_at).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
-                    </time>
-                    <span>&bull;</span>
-                    <span className="flex items-center gap-1 text-indigo-400/80">
-                      <Clock size={12} /> {calculateReadingTime(post)}
-                    </span>
+          posts.map((post) => {
+            const { tags } = extractTagsAndCleanContent(post.content || "");
+            return (
+              <Link key={post.slug} href={`/${post.slug}`} className="group block h-full">
+                <article className="glass-panel rounded-2xl sm:rounded-3xl p-5 sm:p-8 h-full transition-all duration-300 hover:bg-white/[0.02] hover:-translate-y-1 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center gap-3 text-xs font-medium text-slate-500 mb-3 sm:mb-4 font-mono">
+                      <time dateTime={post.created_at}>
+                        {new Date(post.created_at).toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}
+                      </time>
+                      <span>&bull;</span>
+                      <span className="flex items-center gap-1 text-indigo-400/80">
+                        <Clock size={12} /> {calculateReadingTime(post)}
+                      </span>
+                    </div>
+
+                    <h3 className="text-xl sm:text-2xl font-bold text-slate-100 mb-2.5 sm:mb-3 group-hover:text-indigo-400 transition-colors leading-snug">
+                      {post.title}
+                    </h3>
+
+                    <p className="text-slate-400 text-xs sm:text-sm leading-relaxed mb-4 line-clamp-3">
+                      {post.excerpt}
+                    </p>
+
+                    {tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-4">
+                        {tags.slice(0, 4).map((tag) => (
+                          <span
+                            key={tag}
+                            className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-400"
+                          >
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  <h3 className="text-xl sm:text-2xl font-bold text-slate-100 mb-2.5 sm:mb-3 group-hover:text-indigo-400 transition-colors leading-snug">
-                    {post.title}
-                  </h3>
-
-                  <p className="text-slate-400 text-xs sm:text-sm leading-relaxed mb-4 sm:mb-6 line-clamp-3">
-                    {post.excerpt}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 text-indigo-400 text-xs sm:text-sm font-semibold mt-auto pt-2">
-                  <span>Read entry</span>
-                  <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-                </div>
-              </article>
-            </Link>
-          ))
+                  <div className="flex items-center gap-2 text-indigo-400 text-xs sm:text-sm font-semibold mt-auto pt-2">
+                    <span>Read entry</span>
+                    <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
+                  </div>
+                </article>
+              </Link>
+            );
+          })
         ) : (
           <div className="col-span-full py-16 text-center border border-dashed border-white/10 rounded-2xl p-8">
             <p className="text-slate-400 text-base font-medium">No published articles yet.</p>

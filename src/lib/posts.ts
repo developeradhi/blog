@@ -1,10 +1,13 @@
 import { supabase } from "./supabase";
+import { extractTagsAndCleanContent } from "./tags";
 
 export type PostData = {
   slug: string;
   title: string;
   date: string;
   excerpt: string;
+  rawContent?: string;
+  tags?: string[];
   contentHtml?: string;
 };
 
@@ -41,14 +44,14 @@ export async function getPostData(slug: string): Promise<PostData | null> {
     return null;
   }
 
-  // We are storing raw markdown in Supabase, but we want to render it as HTML.
-  // We can use the remark engine here to parse the markdown just like before!
+  const { tags, cleanContent } = extractTagsAndCleanContent(data.content || "");
+
   const { remark } = await import("remark");
   const html = await import("remark-html");
 
   const processedContent = await remark()
     .use(html.default)
-    .process(data.content);
+    .process(cleanContent);
   const contentHtml = processedContent.toString();
 
   return {
@@ -56,6 +59,8 @@ export async function getPostData(slug: string): Promise<PostData | null> {
     title: data.title,
     date: data.created_at,
     excerpt: data.excerpt,
+    rawContent: cleanContent,
+    tags,
     contentHtml,
   };
 }
