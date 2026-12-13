@@ -539,14 +539,26 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
     try {
       const { url, viaStorage } = await uploadToAssetsOrInline(file);
+      const altText = file.name.replace(/\.[^/.]+$/, "");
       if (viaStorage) {
         setIsError(false);
         setMessage(`Uploaded "${file.name}" to storage.`);
         fetchMediaAssets();
       } else {
+        setMediaAssets((prev) => [
+          {
+            name: file.name,
+            path: `local/${Date.now()}_${file.name}`,
+            url,
+            size: file.size,
+            updated_at: new Date().toISOString(),
+            local: true,
+          },
+          ...prev,
+        ]);
+        setStorageCount((prev) => prev + 1);
         setIsError(false);
-        setMessage(`Storage bucket "assets" not configured; compressed "${file.name}" and copied markdown to clipboard.`);
-        const altText = file.name.replace(/\.[^/.]+$/, "");
+        setMessage(`"${file.name}" ready! Click "+Insert" or "Copy MD" to use it in your post.`);
         navigator.clipboard?.writeText(`![${altText}](${url})`).catch(() => {});
       }
       setTimeout(() => setMessage(""), 4500);
@@ -560,7 +572,12 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   };
 
   const handleDeleteAsset = async (assetPath: string, assetName: string) => {
-    if (!confirm(`Delete asset "${assetName}" from Supabase storage?`)) return;
+    if (!confirm(`Delete asset "${assetName}"?`)) return;
+    if (assetPath.startsWith("local/")) {
+      setMediaAssets((prev) => prev.filter((a) => a.path !== assetPath));
+      setStorageCount((prev) => Math.max(0, prev - 1));
+      return;
+    }
     try {
       const { error } = await supabase.storage.from("assets").remove([assetPath]);
       if (error) {
@@ -1584,20 +1601,20 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploadingImage}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded hover:bg-white/10 text-zinc-300 hover:text-white transition-colors disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-white transition-colors disabled:opacity-50"
                   title="Add photo from your device"
                 >
                   {isUploadingImage ? <Loader2 size={13} className="animate-spin" /> : <ImageIcon size={13} />}
-                  <span className="hidden sm:inline">Add Photo</span>
+                  <span>{isUploadingImage ? "Adding..." : "Add Photo"}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleInsertImageUrl}
-                  className="flex items-center gap-1 px-2 py-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors text-[11px]"
+                  className="flex items-center gap-1 px-2 py-1 rounded hover:bg-white/10 text-zinc-300 hover:text-white transition-colors text-[11px]"
                   title="Insert image from URL"
                 >
                   <LinkIcon size={12} />
-                  <span className="hidden sm:inline">Photo URL</span>
+                  <span>Photo URL</span>
                 </button>
               </div>
 
@@ -1947,18 +1964,27 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   {bucketMissing ? (
                     <>
                       <p className="text-sm font-semibold text-amber-400">
-                        Supabase Storage bucket &quot;assets&quot; not found
+                        Supabase Storage bucket &quot;assets&quot; is not created yet
                       </p>
-                      <p className="text-xs text-zinc-400 mt-1.5 max-w-md mx-auto">
-                        Create a public bucket named <code className="text-white font-mono">assets</code> in your Supabase Dashboard &rarr; Storage to enable direct file uploads.
+                      <p className="text-xs text-zinc-400 mt-1.5 max-w-md mx-auto mb-5">
+                        You can still upload photos right here (they will be compressed and ready to insert into any post), or create a public <code className="text-white font-mono">assets</code> bucket in Supabase Dashboard &rarr; Storage.
                       </p>
                     </>
                   ) : (
                     <>
-                      <p className="text-sm font-medium">No assets found in Supabase storage.</p>
-                      <p className="text-xs text-zinc-600 mt-1">Upload an image to start curating your media library.</p>
+                      <p className="text-sm font-medium">No assets found in media library.</p>
+                      <p className="text-xs text-zinc-600 mt-1 mb-5">Upload an image to use it across your posts.</p>
                     </>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => mediaAssetInputRef.current?.click()}
+                    disabled={isUploadingAsset}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-xs transition-colors disabled:opacity-50"
+                  >
+                    {isUploadingAsset ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                    <span>{isUploadingAsset ? "Uploading..." : "Upload Photo"}</span>
+                  </button>
                 </div>
               )}
             </div>
