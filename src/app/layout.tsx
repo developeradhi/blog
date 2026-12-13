@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Fira_Code } from "next/font/google";
-import Link from "next/link";
-import Script from "next/script";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -83,7 +81,7 @@ export const metadata: Metadata = {
   },
 };
 
-const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_ID || "G-4CX5D140CK";
+const GTM_ID = process.env.NEXT_PUBLIC_GTM_ID || "GTM-TJWSPBCM";
 
 const jsonLd = {
   "@context": "https://schema.org",
@@ -119,6 +117,7 @@ import MaintenanceOverlay from "@/components/MaintenanceOverlay";
 import CookieConsent from "@/components/CookieConsent";
 import SiteShell from "@/components/SiteShell";
 import BlogVisitorTracker from "@/components/BlogVisitorTracker";
+import GoogleAnalytics from "@/components/GoogleAnalytics";
 
 export default function RootLayout({
   children,
@@ -133,30 +132,17 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
-        {GA_MEASUREMENT_ID && (
-          <>
-            <Script
-              strategy="afterInteractive"
-              src={`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`}
-            />
-            <Script
-              id="google-analytics-init"
-              strategy="afterInteractive"
-              dangerouslySetInnerHTML={{
-                __html: `
-                  window.dataLayer = window.dataLayer || [];
-                  function gtag(){dataLayer.push(arguments);}
-                  gtag('js', new Date());
-                  gtag('config', '${GA_MEASUREMENT_ID}', {
-                    page_path: window.location.pathname,
-                  });
-                `,
-              }}
-            />
-          </>
-        )}
       </head>
       <body className="antialiased min-h-screen flex flex-col bg-zinc-950 text-zinc-300 selection:bg-zinc-100 selection:text-zinc-950">
+        <noscript>
+          <iframe
+            src={`https://www.googletagmanager.com/ns.html?id=${GTM_ID}`}
+            height="0"
+            width="0"
+            style={{ display: "none", visibility: "hidden" }}
+          />
+        </noscript>
+        <GoogleAnalytics />
         <MaintenanceOverlay />
         <BlogVisitorTracker />
         <SiteShell>

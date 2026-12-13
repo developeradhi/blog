@@ -471,6 +471,65 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   // ----------------------------------------------------
   // GROUP A: MEDIA LIBRARY MANAGEMENT
   // ----------------------------------------------------
+  const compressImageToDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxWidth = 1200;
+          const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve(String(reader.result));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const webp = canvas.toDataURL("image/webp", 0.82);
+          resolve(webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", 0.82));
+        };
+        img.onerror = () => reject(new Error("Invalid image file"));
+        img.src = String(reader.result);
+      };
+      reader.onerror = () => reject(new Error("Failed to read file"));
+      reader.readAsDataURL(file);
+    });
+
+  const uploadToAssetsOrInline = async (file: File): Promise<{ url: string; viaStorage: boolean }> => {
+    const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const path = `posts/${Date.now()}_${cleanName}`;
+
+    let { data, error } = await supabase.storage.from("assets").upload(path, file, {
+      cacheControl: "3600",
+      upsert: false,
+    });
+
+    if (error && error.message?.toLowerCase().includes("bucket")) {
+      try {
+        await supabase.storage.createBucket("assets", { public: true });
+        const retry = await supabase.storage.from("assets").upload(path, file, {
+          cacheControl: "3600",
+          upsert: false,
+        });
+        data = retry.data;
+        error = retry.error;
+      } catch {
+        // Fallback to inline compressed image below
+      }
+    }
+
+    if (!error && data) {
+      const { data: publicData } = supabase.storage.from("assets").getPublicUrl(data.path);
+      return { url: publicData.publicUrl, viaStorage: true };
+    }
+
+    const inlineUrl = await compressImageToDataUrl(file);
+    return { url: inlineUrl, viaStorage: false };
+  };
+
   const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -479,26 +538,21 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setMessage("");
 
     try {
-      const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const path = `posts/${Date.now()}_${cleanName}`;
-
-      const { data, error } = await supabase.storage.from("assets").upload(path, file, {
-        cacheControl: "3600",
-        upsert: false,
-      });
-
-      if (error) {
-        setIsError(true);
-        setMessage("Asset upload failed: " + error.message);
+      const { url, viaStorage } = await uploadToAssetsOrInline(file);
+      if (viaStorage) {
+        setIsError(false);
+        setMessage(`Uploaded "${file.name}" to storage.`);
+        fetchMediaAssets();
       } else {
         setIsError(false);
-        setMessage(`Asset "${file.name}" successfully uploaded to storage.`);
-        fetchMediaAssets();
-        setTimeout(() => setMessage(""), 4000);
+        setMessage(`Storage bucket "assets" not configured; compressed "${file.name}" and copied markdown to clipboard.`);
+        const altText = file.name.replace(/\.[^/.]+$/, "");
+        navigator.clipboard?.writeText(`![${altText}](${url})`).catch(() => {});
       }
+      setTimeout(() => setMessage(""), 4500);
     } catch (err: any) {
       setIsError(true);
-      setMessage("Asset upload error: " + (err.message || err));
+      setMessage("Upload error: " + (err.message || err));
     } finally {
       setIsUploadingAsset(false);
       if (mediaAssetInputRef.current) mediaAssetInputRef.current.value = "";
@@ -529,27 +583,17 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setMessage("");
 
     try {
-      const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const path = `posts/${Date.now()}_${cleanName}`;
-
-      const { data, error } = await supabase.storage.from("assets").upload(path, file, {
-        cacheControl: "3600",
-        upsert: false,
-      });
-
-      if (error) {
-        setIsError(true);
-        setMessage("Image upload failed: " + error.message);
-      } else {
-        const { data: publicData } = supabase.storage.from("assets").getPublicUrl(data.path);
-        const imageUrl = publicData.publicUrl;
-        const altText = file.name.replace(/\.[^/.]+$/, "");
-        insertSnippet(`\n![${altText}](${imageUrl})\n`, "", "");
-        setIsError(false);
-        setMessage("Image uploaded and inserted into composer!");
-        fetchMediaAssets();
-        setTimeout(() => setMessage(""), 4000);
-      }
+      const { url, viaStorage } = await uploadToAssetsOrInline(file);
+      const altText = file.name.replace(/\.[^/.]+$/, "");
+      insertSnippet(`\n![${altText}](${url})\n`, "", "");
+      setIsError(false);
+      setMessage(
+        viaStorage
+          ? "Image uploaded and inserted into post."
+          : "Image compressed and embedded directly into post."
+      );
+      if (viaStorage) fetchMediaAssets();
+      setTimeout(() => setMessage(""), 4000);
     } catch (err: any) {
       setIsError(true);
       setMessage("Upload error: " + (err.message || err));
@@ -557,6 +601,13 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
       setIsUploadingImage(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  };
+
+  const handleInsertImageUrl = () => {
+    const url = prompt("Paste image URL (https://...):");
+    if (!url || !url.trim()) return;
+    const alt = prompt("Alt text (optional):", "image") || "image";
+    insertSnippet(`\n![${alt.trim()}](${url.trim()})\n`, "", "");
   };
 
   // ----------------------------------------------------
@@ -999,35 +1050,35 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
           <div className="bg-zinc-900/50 border border-white/5 rounded-xl p-3.5">
             <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 mb-1">
-              Portfolio Shield
+              Portfolio
             </div>
             <div className="text-sm font-semibold flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${maintenanceMode ? "bg-amber-400" : "bg-emerald-400"}`} />
               <span className={maintenanceMode ? "text-amber-400" : "text-emerald-400"}>
-                {maintenanceMode ? "Locked" : "Public"}
+                {maintenanceMode ? "Maintenance" : "Public"}
               </span>
             </div>
           </div>
 
           <div className="bg-zinc-900/50 border border-white/5 rounded-xl p-3.5">
             <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 mb-1">
-              Journal Shield
+              Journal
             </div>
             <div className="text-sm font-semibold flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${blogMaintenanceMode ? "bg-amber-400" : "bg-emerald-400"}`} />
               <span className={blogMaintenanceMode ? "text-amber-400" : "text-emerald-400"}>
-                {blogMaintenanceMode ? "Locked" : "Public"}
+                {blogMaintenanceMode ? "Maintenance" : "Public"}
               </span>
             </div>
           </div>
 
           <div className="bg-zinc-900/50 border border-white/5 rounded-xl p-3.5">
             <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 mb-1">
-              Auth Assurance
+              Security
             </div>
             <div className="text-sm font-semibold text-zinc-300 flex items-center gap-1.5">
               <ShieldCheck size={14} className={totpEnrolled ? "text-emerald-400" : "text-amber-400"} />
-              <span>{totpEnrolled ? "AAL2 Enforced" : "1FA Only"}</span>
+              <span>{totpEnrolled ? "2FA Active" : "1FA Only"}</span>
             </div>
           </div>
         </div>
@@ -1479,7 +1530,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
                 {/* GitHub Callout Dropdown */}
                 <div className="flex items-center gap-1 bg-black/40 px-2 py-1 rounded border border-white/5">
-                  <Sparkles size={13} className="text-amber-400" />
+                  <Info size={13} className="text-zinc-400" />
                   <select
                     onChange={(e) => {
                       if (e.target.value) {
@@ -1490,7 +1541,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                     defaultValue=""
                     className="bg-transparent text-white text-[11px] focus:outline-none cursor-pointer"
                   >
-                    <option value="" disabled className="bg-zinc-900">Callout Alert</option>
+                    <option value="" disabled className="bg-zinc-900">Callout</option>
                     <option value="NOTE" className="bg-zinc-900">[!NOTE]</option>
                     <option value="TIP" className="bg-zinc-900">[!TIP]</option>
                     <option value="IMPORTANT" className="bg-zinc-900">[!IMPORTANT]</option>
@@ -1504,7 +1555,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   type="button"
                   onClick={insertTableSnippet}
                   className="px-2 py-1 bg-black/40 hover:bg-white/10 rounded border border-white/5 text-[11px] text-zinc-300 hover:text-white transition-colors"
-                  title="Insert 3-column table snippet"
+                  title="Insert 3-column table"
                 >
                   +Table
                 </button>
@@ -1514,9 +1565,9 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   type="button"
                   onClick={insertKaTeXSnippet}
                   className="px-2 py-1 bg-black/40 hover:bg-white/10 rounded border border-white/5 text-[11px] font-mono text-zinc-300 hover:text-white transition-colors"
-                  title="Insert LaTeX formula"
+                  title="Insert math block"
                 >
-                  $$KaTeX$$
+                  $$Math$$
                 </button>
 
                 <div className="h-4 w-px bg-white/10 mx-1" />
@@ -1534,10 +1585,19 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploadingImage}
                   className="flex items-center gap-1 px-2.5 py-1 rounded hover:bg-white/10 text-zinc-300 hover:text-white transition-colors disabled:opacity-50"
-                  title="Upload image directly into article"
+                  title="Add photo from your device"
                 >
                   {isUploadingImage ? <Loader2 size={13} className="animate-spin" /> : <ImageIcon size={13} />}
-                  <span className="hidden sm:inline">Upload Image</span>
+                  <span className="hidden sm:inline">Add Photo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleInsertImageUrl}
+                  className="flex items-center gap-1 px-2 py-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white transition-colors text-[11px]"
+                  title="Insert image from URL"
+                >
+                  <LinkIcon size={12} />
+                  <span className="hidden sm:inline">Photo URL</span>
                 </button>
               </div>
 
@@ -1911,21 +1971,21 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         {activeTab === "system" && (
           <div className="flex-1 max-w-4xl space-y-8">
             <div>
-              <h1 className="text-2xl font-bold text-white tracking-tight mb-2">DevOps & Cloud Command Center</h1>
+              <h1 className="text-2xl font-bold text-white tracking-tight mb-2">System Control</h1>
               <p className="text-xs text-zinc-500">
-                Monitor database telemetry, trigger CI/CD deployment runs, and broadcast maintenance notices.
+                Manage maintenance overlays, site notices, GitHub deployments, and database status.
               </p>
             </div>
 
-            {/* Zero-Latency Maintenance Shields */}
+            {/* Maintenance Toggles */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Portfolio Switch */}
               <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl flex flex-col justify-between">
                 <div>
                   <div className="flex justify-between items-center mb-4">
                     <h3 className="text-white font-semibold flex items-center gap-2">
-                      <Globe size={16} className="text-indigo-400" />
-                      Portfolio Shield
+                      <Globe size={16} className="text-zinc-400" />
+                      Portfolio Maintenance
                     </h3>
                     <span
                       className={`w-2.5 h-2.5 rounded-full ${
@@ -1934,7 +1994,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                     />
                   </div>
                   <p className="text-xs text-zinc-400 leading-relaxed mb-6">
-                    Controls the zero-latency maintenance overlay on <code className="text-zinc-300 font-mono">adhi.is-a.dev</code>.
+                    Toggles the maintenance overlay on <code className="text-zinc-300 font-mono">adhi.is-a.dev</code>.
                   </p>
                 </div>
                 <button
@@ -1954,8 +2014,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 <div>
                   <div className="flex justify-between items-center mb-4">
                     <h3 className="text-white font-semibold flex items-center gap-2">
-                      <Terminal size={16} className="text-indigo-400" />
-                      Journal Shield
+                      <Terminal size={16} className="text-zinc-400" />
+                      Journal Maintenance
                     </h3>
                     <span
                       className={`w-2.5 h-2.5 rounded-full ${
@@ -1964,7 +2024,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                     />
                   </div>
                   <p className="text-xs text-zinc-400 leading-relaxed mb-6">
-                    Controls the zero-latency maintenance overlay on <code className="text-zinc-300 font-mono">blog.adhi.is-a.dev</code>.
+                    Toggles the maintenance overlay on <code className="text-zinc-300 font-mono">blog.adhi.is-a.dev</code>.
                   </p>
                 </div>
                 <button
@@ -1980,15 +2040,15 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               </div>
             </div>
 
-            {/* Custom Maintenance Notice Broadcaster (Group C) */}
+            {/* Maintenance Notice */}
             <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <Sparkles size={18} className="text-amber-400" />
+                  <Info size={18} className="text-zinc-400" />
                   <div>
-                    <h3 className="text-white font-semibold text-sm">Live Maintenance Notice Broadcaster</h3>
+                    <h3 className="text-white font-semibold text-sm">Maintenance Notice</h3>
                     <p className="text-xs text-zinc-500">
-                      Broadcast custom operational messages directly to visitors viewing the maintenance screen.
+                      Custom message shown on the maintenance screen across both sites.
                     </p>
                   </div>
                 </div>
@@ -1999,38 +2059,38 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   className="px-4 py-2 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-xs transition-colors flex items-center gap-1.5"
                 >
                   {isSavingNotice ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                  <span>Broadcast Notice</span>
+                  <span>Save Notice</span>
                 </button>
               </div>
 
               <textarea
                 value={broadcastMessage}
                 onChange={(e) => setBroadcastMessage(e.target.value)}
-                placeholder="e.g. Upgrading PostgreSQL indices and profiling sub-10ms response latency. Reading access resumes at 23:00 IST."
+                placeholder="Optional custom maintenance message (leave blank for default)..."
                 rows={2}
                 className="w-full bg-zinc-950 border border-white/10 rounded-lg p-3 text-white text-xs font-mono focus:outline-none focus:border-white/30 resize-none"
               />
 
               {broadcastMessage && (
-                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg text-xs text-amber-300 flex items-start gap-2">
-                  <Info size={14} className="mt-0.5 flex-shrink-0" />
+                <div className="p-3 bg-white/5 border border-white/10 rounded-lg text-xs text-zinc-300 flex items-start gap-2">
+                  <Info size={14} className="mt-0.5 flex-shrink-0 text-zinc-400" />
                   <div>
-                    <div className="font-semibold">Live Visitor Banner Preview:</div>
+                    <div className="font-semibold text-white">Preview:</div>
                     <div className="mt-0.5 font-mono">{broadcastMessage}</div>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* GitHub Actions CI/CD Deployment Trigger & Status (Group C) */}
+            {/* GitHub Deployments */}
             <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <Server size={18} className="text-indigo-400" />
+                  <Server size={18} className="text-zinc-400" />
                   <div>
-                    <h3 className="text-white font-semibold text-sm">GitHub Actions CI/CD Command Center</h3>
+                    <h3 className="text-white font-semibold text-sm">GitHub Deployments</h3>
                     <p className="text-xs text-zinc-500">
-                      Live workflow telemetry and 1-click static rebuild trigger for GitHub Pages.
+                      Recent GitHub Actions builds and manual rebuild trigger.
                     </p>
                   </div>
                 </div>
@@ -2134,9 +2194,9 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 <div className="flex items-center gap-2.5">
                   <Database size={18} className="text-emerald-400" />
                   <div>
-                    <h3 className="text-white font-semibold text-sm">Supabase Database & Storage Inspector</h3>
+                    <h3 className="text-white font-semibold text-sm">Database Status</h3>
                     <p className="text-xs text-zinc-500">
-                      Live connection status, database tables telemetry, and storage quota health.
+                      Supabase connection latency, post count, and storage status.
                     </p>
                   </div>
                 </div>

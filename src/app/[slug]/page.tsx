@@ -21,7 +21,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const url = `https://blog.adhi.is-a.dev/${postData.slug}`;
 
   return {
-    title: `${postData.title} | Adarsh B A`,
+    title: postData.title,
     description: postData.excerpt,
     authors: [{ name: "Adarsh B A", url: "https://adhi.is-a.dev" }],
     alternates: {
