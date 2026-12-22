@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -81,12 +81,34 @@ function stripCalloutPrefix(children: React.ReactNode, tag: string): React.React
   });
 }
 
+const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpe?g|webp|gif);base64,/i;
+
+function safeUrlTransform(url: string): string {
+  if (SAFE_IMAGE_DATA_URL.test(url)) {
+    return url;
+  }
+  return defaultUrlTransform(url);
+}
+
 export default function MarkdownRenderer({ content }: { content: string }) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkMath]}
       rehypePlugins={[rehypeKatex]}
+      urlTransform={safeUrlTransform}
       components={{
+        img({ src, alt, ...props }) {
+          if (!src) return null;
+          return (
+            <img
+              src={src}
+              alt={alt || ""}
+              loading="lazy"
+              className="rounded-xl border border-white/10 max-w-full h-auto my-6 mx-auto block"
+              {...props}
+            />
+          );
+        },
         blockquote({ children, ...props }) {
           const text = extractPlainText(children).trimStart();
           const match = text.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/);
