@@ -128,7 +128,7 @@ export default function MaintenanceOverlay() {
             </a>
 
             <a
-              href="https://adhi.is-a.dev/status.html"
+              href="https://adhi.is-a.dev/status"
               className="w-full sm:w-auto inline-flex items-center justify-center bg-white/5 hover:bg-white/10 text-zinc-200 font-medium text-sm px-4 py-2.5 rounded-lg border border-white/10 transition-colors"
             >
               System Status
@@ -147,7 +147,7 @@ export default function MaintenanceOverlay() {
           <a href="https://linkedin.com/in/developeradhi" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">
             LinkedIn
           </a>
-          <a href="https://adhi.is-a.dev/status.html" className="hover:text-white transition-colors">
+          <a href="https://adhi.is-a.dev/status" className="hover:text-white transition-colors">
             Status Page
           </a>
         </div>
