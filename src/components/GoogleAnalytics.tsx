@@ -19,12 +19,58 @@ export default function GoogleAnalytics() {
   const isNexus = pathname === "/nexus" || pathname?.startsWith("/nexus/");
 
   useEffect(() => {
-    if (isNexus) return;
-    if (typeof window !== "undefined" && typeof window.gtag === "function") {
+    if (isNexus || typeof window === "undefined") return;
+
+    const sendPageAndReferrer = () => {
+      if (typeof window.gtag !== "function") return;
+
+      const rawReferrer = document.referrer || "";
       window.gtag("config", GA_MEASUREMENT_ID, {
         page_path: pathname || "/",
+        page_referrer: rawReferrer || undefined,
       });
-    }
+
+      // Capture redirect / referral source once per session
+      try {
+        if (!sessionStorage.getItem("_ga_blog_ref_sent")) {
+          const params = new URLSearchParams(window.location.search);
+          let referrerHost = "direct";
+          if (rawReferrer) {
+            try {
+              referrerHost = new URL(rawReferrer).hostname || "unknown";
+            } catch {
+              referrerHost = "unknown";
+            }
+          }
+          const refParam = params.get("ref") || "";
+          const utmSource = params.get("utm_source") || "";
+          const utmMedium = params.get("utm_medium") || "";
+          const utmCampaign = params.get("utm_campaign") || "";
+          const detectedSource = utmSource || refParam || referrerHost || "direct";
+
+          window.gtag("set", "user_properties", {
+            initial_referrer: detectedSource,
+          });
+          window.gtag("event", "referral_source", {
+            referrer_host: referrerHost,
+            page_referrer: rawReferrer || "direct",
+            detected_source: detectedSource,
+            ref_param: refParam || "(none)",
+            utm_source: utmSource || "(none)",
+            utm_medium: utmMedium || "(none)",
+            utm_campaign: utmCampaign || "(none)",
+            landing_page: pathname || "/",
+          });
+          sessionStorage.setItem("_ga_blog_ref_sent", "1");
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    sendPageAndReferrer();
+    const retry = setTimeout(sendPageAndReferrer, 1500);
+    return () => clearTimeout(retry);
   }, [pathname, isNexus]);
 
   if (isNexus) return null;
@@ -53,6 +99,7 @@ export default function GoogleAnalytics() {
             gtag('js', new Date());
             gtag('config', '${GA_MEASUREMENT_ID}', {
               page_path: window.location.pathname,
+              page_referrer: document.referrer || undefined,
             });
           `,
         }}
