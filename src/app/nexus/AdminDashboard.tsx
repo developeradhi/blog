@@ -45,13 +45,17 @@ import {
   Minus,
   Info,
   Terminal,
+  MessageSquare,
 } from "lucide-react";
 
 export default function AdminDashboard({ user, onLogout }: { user: any; onLogout?: () => void }) {
-  const [activeTab, setActiveTab] = useState<"write" | "manage" | "media" | "system" | "security">("write");
+  const [activeTab, setActiveTab] = useState<"write" | "manage" | "comments" | "media" | "system" | "security">("write");
   const [existingPosts, setExistingPosts] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [postFilter, setPostFilter] = useState<"all" | "published" | "drafts">("all");
+  const [commentsList, setCommentsList] = useState<any[]>([]);
+  const [commentFilter, setCommentFilter] = useState<"all" | "comments" | "notices">("all");
+  const [isLoadingComments, setIsLoadingComments] = useState(false);
 
   // Editor State
   const [slug, setSlug] = useState("");
@@ -109,6 +113,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
   useEffect(() => {
     fetchPosts();
+    fetchComments();
     fetchSettings();
     checkTotpEnrolled();
     pingDatabase();
@@ -121,6 +126,49 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
       if (savedToken) setGhToken(savedToken);
     }
   }, []);
+
+  const fetchComments = async () => {
+    setIsLoadingComments(true);
+    try {
+      const { data, error } = await supabase
+        .from("blog_comments")
+        .select("id, post_slug, user_name, content, created_at")
+        .order("created_at", { ascending: false });
+
+      if (!error && data) {
+        setCommentsList(data);
+      }
+    } catch {
+      // Ignore network errors
+    } finally {
+      setIsLoadingComments(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    const prev = commentsList;
+    // Optimistic UI delete
+    setCommentsList((curr) => curr.filter((c) => c.id !== commentId));
+
+    try {
+      const { error } = await supabase.from("blog_comments").delete().eq("id", commentId);
+      if (error) {
+        // Rollback on failure
+        setCommentsList(prev);
+        setIsError(true);
+        setMessage("Failed to delete entry (rolled back): " + error.message);
+      } else {
+        setIsError(false);
+        setMessage("Deleted entry from blog_comments.");
+        setTimeout(() => setMessage(""), 3000);
+      }
+    } catch (err: any) {
+      // Rollback on network error
+      setCommentsList(prev);
+      setIsError(true);
+      setMessage("Failed to delete entry (rolled back): " + (err.message || err));
+    }
+  };
 
   const fetchBroadcastNotice = async () => {
     try {
@@ -1022,6 +1070,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
             {[
               { id: "write", label: "Write Post", icon: PenLine },
               { id: "manage", label: "Manage Posts", icon: Files, badge: existingPosts.length },
+              { id: "comments", label: "Comments", icon: MessageSquare, badge: commentsList.length },
               { id: "media", label: "Media Library", icon: ImageIcon, badge: storageCount },
               { id: "system", label: "System Control", icon: Sliders },
               { id: "security", label: "Security & 2FA", icon: ShieldCheck },
@@ -1863,6 +1912,121 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                     <tr>
                       <td colSpan={5} className="px-6 py-12 text-center text-zinc-500">
                         {searchQuery ? "No posts match your search query." : "No posts found."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: COMMENTS & MAINTENANCE NOTICES */}
+        {activeTab === "comments" && (
+          <div className="flex-1 flex flex-col">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+              <div>
+                <h1 className="text-2xl font-bold text-white tracking-tight">Comments &amp; Notices</h1>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Review and delete rows in <code className="text-zinc-400 font-mono">blog_comments</code> (including saved maintenance notices).
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <div className="flex items-center bg-zinc-900 border border-white/10 p-1 rounded-lg text-xs font-medium">
+                  {(["all", "comments", "notices"] as const).map((filter) => (
+                    <button
+                      key={filter}
+                      type="button"
+                      onClick={() => setCommentFilter(filter)}
+                      className={`px-3 py-1.5 rounded-md capitalize transition-colors ${
+                        commentFilter === filter
+                          ? "bg-white/15 text-white font-semibold"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {filter}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={fetchComments}
+                  disabled={isLoadingComments}
+                  className="p-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg transition-colors"
+                  title="Refresh comments"
+                >
+                  <RefreshCw size={14} className={isLoadingComments ? "animate-spin text-indigo-400" : ""} />
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-zinc-900/40 border border-white/5 rounded-xl overflow-hidden overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-zinc-900 border-b border-white/10 text-xs uppercase tracking-wider text-zinc-500 font-semibold font-mono">
+                  <tr>
+                    <th className="px-5 py-3.5">Type</th>
+                    <th className="px-5 py-3.5">Slug / Author</th>
+                    <th className="px-5 py-3.5">Content</th>
+                    <th className="px-5 py-3.5 hidden sm:table-cell">Date</th>
+                    <th className="px-5 py-3.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {commentsList
+                    .filter((c) => {
+                      const isNotice = c.post_slug === "__nexus_maintenance_notice__";
+                      if (commentFilter === "notices") return isNotice;
+                      if (commentFilter === "comments") return !isNotice;
+                      return true;
+                    })
+                    .map((item) => {
+                      const isNotice = item.post_slug === "__nexus_maintenance_notice__";
+                      return (
+                        <tr key={item.id} className="hover:bg-zinc-800/30 transition-colors">
+                          <td className="px-5 py-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                                isNotice
+                                  ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                                  : "bg-indigo-500/10 text-indigo-300 border-indigo-500/20"
+                              }`}
+                            >
+                              {isNotice ? "Notice" : "Comment"}
+                            </span>
+                          </td>
+                          <td className="px-5 py-4">
+                            <div className="font-mono text-xs text-zinc-300">{item.post_slug}</div>
+                            <div className="text-[11px] text-zinc-500 mt-0.5">{item.user_name || "Guest"}</div>
+                          </td>
+                          <td className="px-5 py-4 text-zinc-200 text-xs max-w-md break-words">
+                            {item.content ? item.content : <span className="text-zinc-500 italic">(empty — cleared notice)</span>}
+                          </td>
+                          <td className="px-5 py-4 text-zinc-500 text-xs hidden sm:table-cell whitespace-nowrap">
+                            {new Date(item.created_at).toLocaleDateString()}
+                          </td>
+                          <td className="px-5 py-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteComment(item.id)}
+                              className="text-xs font-semibold text-red-400 hover:text-red-300 transition-colors"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  {commentsList.filter((c) => {
+                    const isNotice = c.post_slug === "__nexus_maintenance_notice__";
+                    if (commentFilter === "notices") return isNotice;
+                    if (commentFilter === "comments") return !isNotice;
+                    return true;
+                  }).length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-12 text-center text-zinc-500">
+                        {isLoadingComments ? "Loading comments..." : "No entries found."}
                       </td>
                     </tr>
                   )}
