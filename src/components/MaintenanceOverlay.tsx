@@ -105,6 +105,8 @@ export default function MaintenanceOverlay() {
               alt="Adarsh B A"
               width={44}
               height={44}
+              loading="lazy"
+              decoding="async"
             />
             <div>
               <div className="font-semibold text-sm text-white">Adarsh B A</div>

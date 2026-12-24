@@ -104,6 +104,7 @@ export default function MarkdownRenderer({ content }: { content: string }) {
               src={src}
               alt={alt || ""}
               loading="lazy"
+              decoding="async"
               className="rounded-xl border border-white/10 max-w-full h-auto my-6 mx-auto block"
               {...props}
             />

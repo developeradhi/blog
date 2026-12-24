@@ -17,20 +17,53 @@ export type BlogPostItem = {
   published?: boolean;
 };
 
+const POSTS_CACHE_KEY = "_blog_posts_cache_v1";
+const POSTS_CACHE_TTL_MS = 60 * 1000; // 60 seconds
+
 export default function PostListClient({ initialPosts }: { initialPosts: BlogPostItem[] }) {
   const [posts, setPosts] = useState<BlogPostItem[]>(initialPosts);
   const [isLiveSyncing, setIsLiveSyncing] = useState(false);
 
-  const fetchLivePosts = async () => {
+  const readCache = (): BlogPostItem[] | null => {
+    try {
+      const raw = sessionStorage.getItem(POSTS_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.data) && Date.now() - parsed.ts < POSTS_CACHE_TTL_MS) {
+        return parsed.data;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  };
+
+  const writeCache = (data: BlogPostItem[]) => {
+    try {
+      sessionStorage.setItem(POSTS_CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const fetchLivePosts = async (force = false) => {
+    if (!force) {
+      const cached = readCache();
+      if (cached) {
+        setPosts(cached);
+        return;
+      }
+    }
     try {
       const { data, error } = await supabase
         .from("blog_posts")
-        .select("*")
+        .select("slug, title, excerpt, content, created_at, updated_at, reading_time, published")
         .neq("published", false)
         .order("created_at", { ascending: false });
 
       if (!error && data) {
         setPosts(data);
+        writeCache(data);
       }
     } catch {
       // Keep initial static posts on any network glitch
@@ -38,7 +71,7 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
   };
 
   useEffect(() => {
-    fetchLivePosts();
+    fetchLivePosts(false);
 
     const channel = supabase
       .channel("realtime:public:blog_posts")
@@ -47,7 +80,7 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
         { event: "*", schema: "public", table: "blog_posts" },
         () => {
           setIsLiveSyncing(true);
-          fetchLivePosts();
+          fetchLivePosts(true);
           setTimeout(() => setIsLiveSyncing(false), 2000);
         }
       )

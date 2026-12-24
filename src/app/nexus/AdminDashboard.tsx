@@ -729,6 +729,17 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
   const togglePublishPost = async (postSlug: string, currentPublished: boolean) => {
     const nextStatus = !currentPublished;
+    const prevPosts = existingPosts;
+
+    // Optimistic UI update
+    setExistingPosts((curr) =>
+      curr.map((p) =>
+        p.slug === postSlug ? { ...p, published: nextStatus, updated_at: new Date().toISOString() } : p
+      )
+    );
+    setMessage(`Post "${postSlug}" ${nextStatus ? "published to live journal!" : "moved to drafts."}`);
+    setIsError(false);
+
     try {
       const { error } = await supabase
         .from("blog_posts")
@@ -736,31 +747,46 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         .eq("slug", postSlug);
 
       if (error) {
-        alert("Error updating post status: " + error.message);
+        // Rollback on failure
+        setExistingPosts(prevPosts);
+        setIsError(true);
+        setMessage("Failed to update status (rolled back): " + error.message);
       } else {
-        setMessage(`Post "${postSlug}" ${nextStatus ? "successfully published to live journal!" : "moved to drafts."}`);
-        setIsError(false);
-        fetchPosts();
         setTimeout(() => setMessage(""), 3500);
       }
     } catch (err: any) {
-      alert("Failed to toggle status: " + (err.message || err));
+      // Rollback on network error
+      setExistingPosts(prevPosts);
+      setIsError(true);
+      setMessage("Failed to update status (rolled back): " + (err.message || err));
     }
   };
 
   const handleDelete = async (deleteSlug: string) => {
     if (!confirm(`Delete post "${deleteSlug}"? This cannot be undone.`)) return;
-    const { error } = await supabase.from("blog_posts").delete().eq("slug", deleteSlug);
-    if (!error) {
-      fetchPosts();
-      if (slug === deleteSlug) {
+    const prevPosts = existingPosts;
+
+    // Optimistic UI update
+    setExistingPosts((curr) => curr.filter((p) => p.slug !== deleteSlug));
+
+    try {
+      const { error } = await supabase.from("blog_posts").delete().eq("slug", deleteSlug);
+      if (error) {
+        // Rollback on failure
+        setExistingPosts(prevPosts);
+        setIsError(true);
+        setMessage("Failed to delete post (rolled back): " + error.message);
+      } else if (slug === deleteSlug) {
         setSlug("");
         setTitle("");
         setExcerpt("");
         setContent("");
       }
-    } else {
-      alert("Failed to delete post: " + error.message);
+    } catch (err: any) {
+      // Rollback on network error
+      setExistingPosts(prevPosts);
+      setIsError(true);
+      setMessage("Failed to delete post (rolled back): " + (err.message || err));
     }
   };
 
@@ -801,16 +827,30 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const toggleSwitch = async (type: "portfolio" | "blog") => {
     const isPort = type === "portfolio";
     const current = isPort ? maintenanceMode : blogMaintenanceMode;
+    const next = !current;
     const updatePayload = isPort
-      ? { is_maintenance_mode: !current }
-      : { blog_maintenance_mode: !current };
+      ? { is_maintenance_mode: next }
+      : { blog_maintenance_mode: next };
 
-    const { error } = await supabase.from("site_settings").update(updatePayload).eq("id", 1);
-    if (!error) {
-      if (isPort) setMaintenanceMode(!current);
-      else setBlogMaintenanceMode(!current);
-    } else {
-      alert("Error updating site setting: " + error.message);
+    // Optimistic UI update
+    if (isPort) setMaintenanceMode(next);
+    else setBlogMaintenanceMode(next);
+
+    try {
+      const { error } = await supabase.from("site_settings").update(updatePayload).eq("id", 1);
+      if (error) {
+        // Rollback on failure
+        if (isPort) setMaintenanceMode(current);
+        else setBlogMaintenanceMode(current);
+        setIsError(true);
+        setMessage("Error updating site setting (rolled back): " + error.message);
+      }
+    } catch (err: any) {
+      // Rollback on network error
+      if (isPort) setMaintenanceMode(current);
+      else setBlogMaintenanceMode(current);
+      setIsError(true);
+      setMessage("Error updating site setting (rolled back): " + (err.message || err));
     }
   };
 
@@ -1400,6 +1440,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                       <img
                         src="https://avatars.githubusercontent.com/u/154442004?v=4"
                         alt="Author"
+                        loading="lazy"
+                        decoding="async"
                         className="w-10 h-10 rounded-full border border-white/20"
                       />
                       <div>
