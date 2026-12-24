@@ -446,6 +446,85 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setTimeout(() => setMessage(""), 3500);
   };
 
+  const formatPlainTextToPost = (rawText: string) => {
+    const normalized = rawText.replace(/\r\n/g, "\n").trim();
+    if (!normalized) return "";
+
+    const lines = normalized.split("\n");
+    const nonEmptyLines = lines.map((l) => l.trim()).filter(Boolean);
+
+    // Auto-fill Title & Slug if empty using the first non-empty line
+    let startIdx = 0;
+    if (!title.trim() && nonEmptyLines.length > 0 && nonEmptyLines[0].length <= 120) {
+      const candidateTitle = nonEmptyLines[0].replace(/^#+\s*/, "").trim();
+      setTitle(candidateTitle);
+      if (!slug.trim()) {
+        setSlug(
+          candidateTitle
+            .toLowerCase()
+            .replace(/[^\w\s-]/g, "")
+            .replace(/[\s_-]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+        );
+      }
+      // Consume first line from body only when followed by more lines
+      const firstLineIdx = lines.findIndex((l) => l.trim() === nonEmptyLines[0]);
+      if (nonEmptyLines.length > 1 && firstLineIdx >= 0) {
+        startIdx = firstLineIdx + 1;
+      }
+    }
+
+    const bodyLines = lines.slice(startIdx);
+    const out: string[] = [];
+
+    for (const rawLine of bodyLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        out.push("");
+        continue;
+      }
+      // Convert Unicode bullets (•, ▪, ▸, ◦) to standard list items
+      if (/^[•▪▸◦]\s*/.test(trimmed)) {
+        out.push(`- ${trimmed.replace(/^[•▪▸◦]\s*/, "")}`);
+        continue;
+      }
+      // Auto-link bare URLs
+      const linked = trimmed.replace(
+        /(^|\s)(https?:\/\/[^\s)]+)/g,
+        "$1[$2]($2)"
+      );
+      out.push(linked);
+    }
+
+    const formatted = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+
+    // Auto-fill excerpt if empty
+    if (!excerpt.trim() && formatted) {
+      const plainSummary = formatted
+        .replace(/[#>*_`]/g, "")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 160);
+      setExcerpt(plainSummary);
+    }
+
+    return formatted;
+  };
+
+  const handleAutoFormatText = () => {
+    if (!content.trim()) {
+      setIsError(true);
+      setMessage("Paste or type some text in the editor first.");
+      return;
+    }
+    const formatted = formatPlainTextToPost(content);
+    setContent(formatted);
+    setIsError(false);
+    setMessage("Plain text formatted into a clean post (title, slug, excerpt & bullets updated).");
+    setTimeout(() => setMessage(""), 4000);
+  };
+
   const handleImportMarkdown = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -455,9 +534,10 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
       const rawInput = event.target?.result as string;
       if (!rawInput) return;
       const raw = rawInput.replace(/\r\n/g, "\n");
+      const isPlainTxt = /\.txt$/i.test(file.name);
 
       // Extract frontmatter if present
-      const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+      const fmMatch = !isPlainTxt ? raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/) : null;
 
       if (fmMatch) {
         const fmText = fmMatch[1];
@@ -490,6 +570,9 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         }
 
         setContent(bodyContent);
+      } else if (isPlainTxt) {
+        const formatted = formatPlainTextToPost(raw);
+        setContent(formatted);
       } else {
         // Raw markdown without frontmatter
         const firstH1 = raw.match(/^#\s+(.+)$/m);
@@ -1238,22 +1321,33 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   <span>{isPublished ? "Status: Published" : "Status: Draft"}</span>
                 </button>
 
-                {/* Import .md File (Group A) */}
+                {/* Import .txt or .md File */}
                 <input
                   type="file"
                   ref={mdImportInputRef}
                   onChange={handleImportMarkdown}
-                  accept=".md,.markdown,text/markdown"
+                  accept=".txt,.md,.markdown,text/plain,text/markdown"
                   className="hidden"
                 />
                 <button
                   type="button"
                   onClick={() => mdImportInputRef.current?.click()}
                   className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                  title="Import .md file from disk"
+                  title="Import a plain .txt or .md file from your device"
                 >
                   <Upload size={14} />
-                  <span className="hidden sm:inline">Import .md</span>
+                  <span>Import .txt / .md</span>
+                </button>
+
+                {/* Auto-format pasted plain text */}
+                <button
+                  type="button"
+                  onClick={handleAutoFormatText}
+                  className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  title="Convert pasted plain text into formatted paragraphs, bullets, links, title, slug & excerpt"
+                >
+                  <FileText size={14} />
+                  <span>Format Text</span>
                 </button>
 
                 {/* Export .md File (Group A) */}
