@@ -56,6 +56,12 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const [commentsList, setCommentsList] = useState<any[]>([]);
   const [commentFilter, setCommentFilter] = useState<"all" | "comments" | "notices">("all");
   const [isLoadingComments, setIsLoadingComments] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<any | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const [autosavedAt, setAutosavedAt] = useState<string | null>(null);
+  const [recoverableDraft, setRecoverableDraft] = useState<any | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
 
   // Editor State
   const [slug, setSlug] = useState("");
@@ -124,8 +130,215 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     if (typeof window !== "undefined") {
       const savedToken = localStorage.getItem("nexus_gh_pat") || "";
       if (savedToken) setGhToken(savedToken);
+
+      try {
+        const draftRaw = localStorage.getItem("nexus_editor_autosave");
+        if (draftRaw) {
+          const parsed = JSON.parse(draftRaw);
+          if (parsed && (parsed.title || parsed.content)) {
+            setRecoverableDraft(parsed);
+          }
+        }
+      } catch {
+        // Ignore invalid autosave payload
+      }
     }
   }, []);
+
+  // Group 1: Debounced autosave to localStorage
+  useEffect(() => {
+    if (!title.trim() && !content.trim() && !excerpt.trim()) {
+      setIsDirty(false);
+      return;
+    }
+    setIsDirty(true);
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          "nexus_editor_autosave",
+          JSON.stringify({ slug, title, excerpt, content, tags, isPublished, savedAt: new Date().toISOString() })
+        );
+        setAutosavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+      } catch {
+        // Ignore storage errors
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [slug, title, excerpt, content, tags, isPublished]);
+
+  // Group 1: Warn before closing tab with unsaved changes
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
+  // Group 1: Keyboard shortcuts (Ctrl+S draft, Ctrl+Shift+P publish, Ctrl+B bold, Ctrl+I italic)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeTab !== "write") return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+
+      if (key === "s") {
+        e.preventDefault();
+        handleSave(false);
+      } else if (e.shiftKey && key === "p") {
+        e.preventDefault();
+        handleSave(true);
+      } else if (document.activeElement === textareaRef.current && key === "b") {
+        e.preventDefault();
+        insertSnippet("**", "**", "bold text");
+      } else if (document.activeElement === textareaRef.current && key === "i") {
+        e.preventDefault();
+        insertSnippet("*", "*", "italic text");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  const handleDuplicatePost = (post: any) => {
+    const baseSlug = `${post.slug}-copy`;
+    setSlug(baseSlug);
+    setTitle(`${post.title || "Untitled"} (Copy)`);
+    setExcerpt(post.excerpt || "");
+    setIsPublished(false);
+    const rawContent = post.content || "";
+    const tagsMatch = rawContent.match(/<!--\s*meta-tags:\s*(.*?)\s*-->/);
+    setTags(
+      tagsMatch?.[1]
+        ? tagsMatch[1].split(",").map((t: string) => t.trim()).filter(Boolean)
+        : ["Engineering"]
+    );
+    setContent(rawContent.replace(/<!--\s*meta-tags:\s*.*?\s*-->\r?\n?/g, ""));
+    setActiveTab("write");
+    setIsError(false);
+    setMessage(`Cloned "${post.slug}" as a new draft. Update the slug before publishing.`);
+  };
+
+  const handleReplySubmit = async () => {
+    if (!replyingTo || !replyText.trim()) return;
+    const text = replyText.trim();
+    const tempId = `temp-${Date.now()}`;
+    const prev = commentsList;
+    const optimisticRow = {
+      id: tempId,
+      post_slug: replyingTo.post_slug,
+      user_name: "Adarsh B A (Author)",
+      content: text,
+      created_at: new Date().toISOString(),
+    };
+
+    setCommentsList((curr) => [optimisticRow, ...curr]);
+    setReplyingTo(null);
+    setReplyText("");
+
+    try {
+      const { data, error } = await supabase
+        .from("blog_comments")
+        .insert([
+          {
+            post_slug: replyingTo.post_slug,
+            user_name: "Adarsh B A (Author)",
+            content: text,
+          },
+        ])
+        .select("id, post_slug, user_name, content, created_at")
+        .single();
+
+      if (error) {
+        setCommentsList(prev);
+        setIsError(true);
+        setMessage("Failed to post reply (rolled back): " + error.message);
+      } else if (data) {
+        setCommentsList((curr) => curr.map((c) => (c.id === tempId ? data : c)));
+        setIsError(false);
+        setMessage("Author reply posted.");
+        setTimeout(() => setMessage(""), 3000);
+      }
+    } catch (err: any) {
+      setCommentsList(prev);
+      setIsError(true);
+      setMessage("Failed to post reply (rolled back): " + (err.message || err));
+    }
+  };
+
+  const handleClearOldNotices = async () => {
+    const noticeRows = commentsList.filter((c) => c.post_slug === "__nexus_maintenance_notice__");
+    if (noticeRows.length === 0) return;
+    if (!confirm(`Delete all ${noticeRows.length} saved maintenance notice row(s)?`)) return;
+
+    const prev = commentsList;
+    setCommentsList((curr) => curr.filter((c) => c.post_slug !== "__nexus_maintenance_notice__"));
+
+    try {
+      const { error } = await supabase
+        .from("blog_comments")
+        .delete()
+        .eq("post_slug", "__nexus_maintenance_notice__");
+
+      if (error) {
+        setCommentsList(prev);
+        setIsError(true);
+        setMessage("Failed to clear notices (rolled back): " + error.message);
+      } else {
+        setIsError(false);
+        setMessage(`Cleared ${noticeRows.length} maintenance notice row(s).`);
+        setTimeout(() => setMessage(""), 3500);
+      }
+    } catch (err: any) {
+      setCommentsList(prev);
+      setIsError(true);
+      setMessage("Failed to clear notices (rolled back): " + (err.message || err));
+    }
+  };
+
+  const handleExportBackup = async () => {
+    setIsExportingBackup(true);
+    try {
+      const [{ data: posts }, { data: comments }, { data: settings }] = await Promise.all([
+        supabase.from("blog_posts").select("*"),
+        supabase.from("blog_comments").select("*"),
+        supabase.from("site_settings").select("*"),
+      ]);
+      const backup = {
+        exported_at: new Date().toISOString(),
+        blog_posts: posts || [],
+        blog_comments: comments || [],
+        site_settings: settings || [],
+      };
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `nexus-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setIsError(false);
+      setMessage("Full database backup exported as JSON.");
+      setTimeout(() => setMessage(""), 3500);
+    } catch (err: any) {
+      setIsError(true);
+      setMessage("Backup failed: " + (err.message || err));
+    } finally {
+      setIsExportingBackup(false);
+    }
+  };
+
+  const handleSignOutAllDevices = async () => {
+    if (!confirm("Sign out of Nexus OS across all devices and browsers?")) return;
+    await supabase.auth.signOut({ scope: "global" });
+    if (onLogout) onLogout();
+  };
 
   const fetchComments = async () => {
     setIsLoadingComments(true);
@@ -847,6 +1060,10 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
             ? "Article successfully published! Visible on live journal."
             : "Draft saved securely. (Hidden from public listings)"
         );
+        try { localStorage.removeItem("nexus_editor_autosave"); } catch {}
+        setIsDirty(false);
+        setAutosavedAt(null);
+        setRecoverableDraft(null);
         fetchPosts();
         setTimeout(() => setMessage(""), 4000);
       }
@@ -993,13 +1210,31 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         localStorage.setItem("nexus_maintenance_broadcast", trimmed);
       }
 
-      const { error } = await supabase.from("blog_comments").insert([
-        {
-          post_slug: "__nexus_maintenance_notice__",
-          user_name: "Nexus OS",
-          content: trimmed,
-        },
-      ]);
+      const { data: existingNotice } = await supabase
+        .from("blog_comments")
+        .select("id")
+        .eq("post_slug", "__nexus_maintenance_notice__")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const { error } = existingNotice?.id
+        ? await supabase
+            .from("blog_comments")
+            .update({
+              content: trimmed,
+              created_at: new Date().toISOString(),
+            })
+            .eq("id", existingNotice.id)
+        : await supabase.from("blog_comments").insert([
+            {
+              post_slug: "__nexus_maintenance_notice__",
+              user_name: "Nexus OS",
+              content: trimmed,
+            },
+          ]);
+
+      if (!error) fetchComments();
 
       if (error) {
         setIsError(true);
@@ -1222,7 +1457,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
       </aside>
 
       {/* MAIN VIEWPORT */}
-      <main className="flex-1 p-5 sm:p-8 lg:p-10 flex flex-col bg-zinc-950 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-4 sm:p-8 lg:p-10 flex flex-col bg-zinc-950 overflow-y-auto overflow-x-hidden">
         {/* Top Status HUD */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8">
           <div className="bg-zinc-900/50 border border-white/5 rounded-xl p-3.5">
@@ -1301,7 +1536,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               <div>
                 <h1 className="text-2xl font-bold text-white tracking-tight">Article Composer</h1>
                 <p className="text-xs text-zinc-500 mt-1">
-                  Markdown formatting, GitHub alert syntax, asset upload, and instant draft/publish sync.
+                  Write or paste plain text, format automatically, and publish. Shortcuts: <code className="font-mono text-zinc-400">Ctrl+S</code> draft &middot; <code className="font-mono text-zinc-400">Ctrl+Shift+P</code> publish.
+                  {autosavedAt && <span className="ml-2 text-emerald-400 font-mono">Autosaved {autosavedAt}</span>}
                 </p>
               </div>
 
@@ -1460,6 +1696,64 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 placeholder="A concise summary of this technical write-up for search cards and RSS feeds..."
                 className="w-full bg-zinc-900 border border-white/10 rounded-lg px-3.5 py-2 text-white text-sm focus:outline-none focus:border-white/30 resize-none"
               />
+            </div>
+
+            {/* Group 1: Recoverable Autosaved Draft Banner */}
+            {recoverableDraft && (
+              <div className="mb-4 p-3 rounded-xl bg-zinc-900 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-300">
+                  Unsaved local draft found: <strong className="text-white">{recoverableDraft.title || "Untitled"}</strong>
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSlug(recoverableDraft.slug || "");
+                      setTitle(recoverableDraft.title || "");
+                      setExcerpt(recoverableDraft.excerpt || "");
+                      setContent(recoverableDraft.content || "");
+                      if (Array.isArray(recoverableDraft.tags)) setTags(recoverableDraft.tags);
+                      if (typeof recoverableDraft.isPublished === "boolean") setIsPublished(recoverableDraft.isPublished);
+                      setRecoverableDraft(null);
+                    }}
+                    className="px-3 py-1 bg-white text-black font-semibold rounded-md hover:bg-zinc-200 transition-colors"
+                  >
+                    Restore
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      localStorage.removeItem("nexus_editor_autosave");
+                      setRecoverableDraft(null);
+                    }}
+                    className="px-3 py-1 bg-white/5 text-zinc-400 hover:text-white rounded-md border border-white/10 transition-colors"
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Group 3: Compact SEO Checklist */}
+            <div className="mb-4 flex flex-wrap items-center gap-2 text-[11px] font-mono">
+              {[
+                { label: `Title ${title.trim().length}/60`, ok: title.trim().length >= 25 && title.trim().length <= 65 },
+                { label: `Excerpt ${excerpt.trim().length}/160`, ok: excerpt.trim().length >= 80 && excerpt.trim().length <= 165 },
+                { label: "Clean slug", ok: /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug.trim()) },
+                { label: "Has image", ok: /!\[.*?\]\(.*?\)/.test(content) },
+              ].map((check) => (
+                <span
+                  key={check.label}
+                  className={`px-2.5 py-1 rounded-md border ${
+                    check.ok
+                      ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+                      : "bg-zinc-900 border-white/10 text-zinc-500"
+                  }`}
+                >
+                  {check.ok ? "✓ " : "○ "}
+                  {check.label}
+                </span>
+              ))}
             </div>
 
             {/* Tags / Taxonomy Chip Selector (Group B) */}
@@ -1913,8 +2207,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               </div>
             </div>
 
-            <div className="bg-zinc-900/40 border border-white/5 rounded-xl overflow-hidden">
-              <table className="w-full text-left text-sm">
+            <div className="bg-zinc-900/40 border border-white/5 rounded-xl overflow-hidden overflow-x-auto">
+              <table className="w-full text-left text-sm min-w-[520px]">
                 <thead className="bg-zinc-900 border-b border-white/10 text-xs uppercase tracking-wider text-zinc-500 font-semibold font-mono">
                   <tr>
                     <th className="px-5 py-3.5">Title</th>
@@ -1987,6 +2281,13 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                             </button>
                           )}
                           <button
+                            onClick={() => handleDuplicatePost(post)}
+                            className="text-zinc-500 hover:text-indigo-300 transition-colors"
+                            title="Clone as a new draft"
+                          >
+                            Clone
+                          </button>
+                          <button
                             onClick={() => loadPostForEdit(post)}
                             className="text-zinc-400 hover:text-white transition-colors"
                           >
@@ -2046,6 +2347,16 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
                 <button
                   type="button"
+                  onClick={handleClearOldNotices}
+                  disabled={!commentsList.some((c) => c.post_slug === "__nexus_maintenance_notice__")}
+                  className="px-3 py-1.5 bg-zinc-900 hover:bg-red-500/10 text-zinc-400 hover:text-red-400 border border-white/10 rounded-lg text-xs font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                  title="Delete all saved maintenance notice rows"
+                >
+                  Clear Old Notices
+                </button>
+
+                <button
+                  type="button"
                   onClick={fetchComments}
                   disabled={isLoadingComments}
                   className="p-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg transition-colors"
@@ -2101,13 +2412,27 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                             {new Date(item.created_at).toLocaleDateString()}
                           </td>
                           <td className="px-5 py-4 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteComment(item.id)}
-                              className="text-xs font-semibold text-red-400 hover:text-red-300 transition-colors"
-                            >
-                              Delete
-                            </button>
+                            <div className="flex items-center justify-end gap-3">
+                              {!isNotice && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReplyingTo(item);
+                                    setReplyText("");
+                                  }}
+                                  className="text-xs font-semibold text-zinc-400 hover:text-white transition-colors"
+                                >
+                                  Reply
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteComment(item.id)}
+                                className="text-xs font-semibold text-red-400 hover:text-red-300 transition-colors"
+                              >
+                                Delete
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2127,6 +2452,48 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 </tbody>
               </table>
             </div>
+
+            {replyingTo && (
+              <div className="mt-4 bg-zinc-900/60 border border-white/10 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between text-xs text-zinc-400">
+                  <span>
+                    Replying as <strong className="text-white">Adarsh B A (Author)</strong> on{" "}
+                    <code className="font-mono text-zinc-300">{replyingTo.post_slug}</code>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setReplyingTo(null)}
+                    className="hover:text-white"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+                <textarea
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  rows={2}
+                  placeholder="Write your reply..."
+                  className="w-full bg-zinc-950 border border-white/10 rounded-lg p-3 text-xs text-white focus:outline-none focus:border-white/30 resize-none"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReplyingTo(null)}
+                    className="px-3 py-1.5 text-xs text-zinc-400 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReplySubmit}
+                    disabled={!replyText.trim()}
+                    className="px-4 py-1.5 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-xs disabled:opacity-40"
+                  >
+                    Post Reply
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2561,6 +2928,45 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 </div>
               </div>
             </div>
+
+            {/* Group 3 & 4: Analytics Shortcuts & Full JSON Backup */}
+            <div className="bg-zinc-900/60 border border-white/5 p-6 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-white font-semibold text-sm">Analytics &amp; Backups</h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Open live GA4 / Search Console dashboards or export all database tables to JSON.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="https://analytics.google.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <span>GA4 Analytics</span>
+                  <ExternalLink size={12} />
+                </a>
+                <a
+                  href="https://search.google.com/search-console"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <span>Search Console</span>
+                  <ExternalLink size={12} />
+                </a>
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  disabled={isExportingBackup}
+                  className="px-3.5 py-2 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  {isExportingBackup ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                  <span>{isExportingBackup ? "Exporting..." : "Export Backup (JSON)"}</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -2674,13 +3080,21 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   <p className="text-sm text-zinc-400">
                     Your console is secured with cryptographic TOTP verification. A 6-digit one-time code is required upon every sign-in.
                   </p>
-                  <button
-                    onClick={unenrollTotp}
-                    disabled={totpLoading}
-                    className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-lg text-xs font-semibold transition-colors"
-                  >
-                    Reset / Re-enroll Authenticator
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      onClick={unenrollTotp}
+                      disabled={totpLoading}
+                      className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-lg text-xs font-semibold transition-colors"
+                    >
+                      Reset / Re-enroll Authenticator
+                    </button>
+                    <button
+                      onClick={handleSignOutAllDevices}
+                      className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 rounded-lg text-xs font-semibold transition-colors"
+                    >
+                      Sign Out All Devices
+                    </button>
+                  </div>
                   {totpMessage && (
                     <p className="text-xs text-emerald-400 font-medium">{totpMessage}</p>
                   )}

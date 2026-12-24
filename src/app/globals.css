@@ -6,8 +6,25 @@
   --font-mono: var(--font-fira-code), ui-monospace, SFMono-Regular, monospace;
 }
 
+html,
 body {
-  /* Using standard Tailwind utility classes in layout.tsx for styling */
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+/* Keep tables, code blocks, and KaTeX math scrollable inside mobile viewports */
+.prose table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding-bottom: 4px;
 }
 
 /* Glassmorphism Utilities for am-route */
