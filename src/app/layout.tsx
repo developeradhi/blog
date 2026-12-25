@@ -107,7 +107,12 @@ const jsonLd = {
       "sameAs": [
         "https://github.com/developeradhi",
         "https://linkedin.com/in/developeradhi",
-        "https://twitter.com/itzz__adhi",
+        "https://x.com/itzz__adhi",
+        "https://instagram.com/itzz__adhi",
+        "https://www.hackerrank.com/profile/developeradhi",
+        "https://dev.to/developeradhi",
+        "https://www.reddit.com/user/am2206",
+        "https://g.dev/developeradhi",
       ],
     },
   ],
