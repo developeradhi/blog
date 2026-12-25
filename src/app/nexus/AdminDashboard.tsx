@@ -279,18 +279,23 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setCommentsList((curr) => curr.filter((c) => c.post_slug !== "__nexus_maintenance_notice__"));
 
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("blog_comments")
         .delete()
-        .eq("post_slug", "__nexus_maintenance_notice__");
+        .eq("post_slug", "__nexus_maintenance_notice__")
+        .select("id");
 
-      if (error) {
+      if (error || !data || data.length === 0) {
         setCommentsList(prev);
         setIsError(true);
-        setMessage("Failed to clear notices (rolled back): " + error.message);
+        setMessage(
+          error
+            ? "Failed to clear notices (rolled back): " + error.message
+            : "Delete blocked by Supabase RLS (0 rows removed — rolled back). Add a FOR DELETE policy on public.blog_comments for authenticated users."
+        );
       } else {
         setIsError(false);
-        setMessage(`Cleared ${noticeRows.length} maintenance notice row(s).`);
+        setMessage(`Cleared ${data.length} maintenance notice row(s).`);
         setTimeout(() => setMessage(""), 3500);
       }
     } catch (err: any) {
@@ -364,12 +369,20 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setCommentsList((curr) => curr.filter((c) => c.id !== commentId));
 
     try {
-      const { error } = await supabase.from("blog_comments").delete().eq("id", commentId);
-      if (error) {
-        // Rollback on failure
+      const { data, error } = await supabase
+        .from("blog_comments")
+        .delete()
+        .eq("id", commentId)
+        .select("id");
+      if (error || !data || data.length === 0) {
+        // Rollback on failure or silent RLS 0-row block
         setCommentsList(prev);
         setIsError(true);
-        setMessage("Failed to delete entry (rolled back): " + error.message);
+        setMessage(
+          error
+            ? "Failed to delete entry (rolled back): " + error.message
+            : "Delete blocked by Supabase RLS (0 rows removed — rolled back). Add a FOR DELETE policy on public.blog_comments for authenticated users."
+        );
       } else {
         setIsError(false);
         setMessage("Deleted entry from blog_comments.");
@@ -1089,16 +1102,21 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setIsError(false);
 
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("blog_posts")
         .update({ published: nextStatus, updated_at: new Date().toISOString() })
-        .eq("slug", postSlug);
+        .eq("slug", postSlug)
+        .select("slug");
 
-      if (error) {
-        // Rollback on failure
+      if (error || !data || data.length === 0) {
+        // Rollback on failure or silent RLS 0-row block
         setExistingPosts(prevPosts);
         setIsError(true);
-        setMessage("Failed to update status (rolled back): " + error.message);
+        setMessage(
+          error
+            ? "Failed to update status (rolled back): " + error.message
+            : "Update blocked by Supabase RLS (0 rows updated — rolled back). Check FOR UPDATE policy on public.blog_posts."
+        );
       } else {
         setTimeout(() => setMessage(""), 3500);
       }
@@ -1118,12 +1136,20 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     setExistingPosts((curr) => curr.filter((p) => p.slug !== deleteSlug));
 
     try {
-      const { error } = await supabase.from("blog_posts").delete().eq("slug", deleteSlug);
-      if (error) {
-        // Rollback on failure
+      const { data, error } = await supabase
+        .from("blog_posts")
+        .delete()
+        .eq("slug", deleteSlug)
+        .select("slug");
+      if (error || !data || data.length === 0) {
+        // Rollback on failure or silent RLS 0-row block
         setExistingPosts(prevPosts);
         setIsError(true);
-        setMessage("Failed to delete post (rolled back): " + error.message);
+        setMessage(
+          error
+            ? "Failed to delete post (rolled back): " + error.message
+            : "Delete blocked by Supabase RLS (0 rows removed — rolled back). Check FOR DELETE policy on public.blog_posts."
+        );
       } else if (slug === deleteSlug) {
         setSlug("");
         setTitle("");
@@ -1185,13 +1211,21 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     else setBlogMaintenanceMode(next);
 
     try {
-      const { error } = await supabase.from("site_settings").update(updatePayload).eq("id", 1);
-      if (error) {
-        // Rollback on failure
+      const { data, error } = await supabase
+        .from("site_settings")
+        .update(updatePayload)
+        .eq("id", 1)
+        .select("id");
+      if (error || !data || data.length === 0) {
+        // Rollback on failure or silent RLS 0-row block
         if (isPort) setMaintenanceMode(current);
         else setBlogMaintenanceMode(current);
         setIsError(true);
-        setMessage("Error updating site setting (rolled back): " + error.message);
+        setMessage(
+          error
+            ? "Error updating site setting (rolled back): " + error.message
+            : "Update blocked by Supabase RLS (0 rows updated — rolled back). Check FOR UPDATE policy on public.site_settings."
+        );
       }
     } catch (err: any) {
       // Rollback on network error
@@ -1218,7 +1252,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         .limit(1)
         .maybeSingle();
 
-      const { error } = existingNotice?.id
+      const { data: savedNotice, error } = existingNotice?.id
         ? await supabase
             .from("blog_comments")
             .update({
@@ -1226,20 +1260,27 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               created_at: new Date().toISOString(),
             })
             .eq("id", existingNotice.id)
-        : await supabase.from("blog_comments").insert([
-            {
-              post_slug: "__nexus_maintenance_notice__",
-              user_name: "Nexus OS",
-              content: trimmed,
-            },
-          ]);
+            .select("id")
+        : await supabase
+            .from("blog_comments")
+            .insert([
+              {
+                post_slug: "__nexus_maintenance_notice__",
+                user_name: "Nexus OS",
+                content: trimmed,
+              },
+            ])
+            .select("id");
 
-      if (!error) fetchComments();
-
-      if (error) {
+      if (error || !savedNotice || savedNotice.length === 0) {
         setIsError(true);
-        setMessage("Database broadcast failed: " + error.message);
+        setMessage(
+          error
+            ? "Database broadcast failed: " + error.message
+            : "Broadcast blocked by Supabase RLS (0 rows saved). Add FOR UPDATE / FOR INSERT policy on public.blog_comments for authenticated users."
+        );
       } else {
+        fetchComments();
         setIsError(false);
         setMessage(
           trimmed
