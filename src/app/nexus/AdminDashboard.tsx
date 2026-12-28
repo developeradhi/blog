@@ -112,6 +112,70 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const [totpLoading, setTotpLoading] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
 
+  // Ultra-level Auth: 30-min idle auto-lock & password change
+  const IDLE_LIMIT_SECONDS = 30 * 60;
+  const [idleSecondsLeft, setIdleSecondsLeft] = useState(IDLE_LIMIT_SECONDS);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [pwUpdating, setPwUpdating] = useState(false);
+  const [pwFeedback, setPwFeedback] = useState<{ text: string; isError: boolean } | null>(null);
+
+  useEffect(() => {
+    const resetIdle = () => setIdleSecondsLeft(IDLE_LIMIT_SECONDS);
+    window.addEventListener("mousemove", resetIdle, { passive: true });
+    window.addEventListener("keydown", resetIdle, { passive: true });
+    window.addEventListener("scroll", resetIdle, { passive: true });
+    const interval = setInterval(() => {
+      setIdleSecondsLeft((prev) => {
+        if (prev <= 1) {
+          supabase.auth.signOut().then(() => {
+            if (onLogout) onLogout();
+          });
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => {
+      window.removeEventListener("mousemove", resetIdle);
+      window.removeEventListener("keydown", resetIdle);
+      window.removeEventListener("scroll", resetIdle);
+      clearInterval(interval);
+    };
+  }, []);
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwFeedback(null);
+    if (newPassword.length < 10) {
+      setPwFeedback({ text: "Password must be at least 10 characters.", isError: true });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwFeedback({ text: "Passwords do not match.", isError: true });
+      return;
+    }
+    setPwUpdating(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        setPwFeedback({ text: error.message || "Failed to update password.", isError: true });
+      } else {
+        setNewPassword("");
+        setConfirmPassword("");
+        setPwFeedback({ text: "Administrator password updated successfully.", isError: false });
+      }
+    } catch (err: any) {
+      setPwFeedback({ text: err.message || "Unexpected error updating password.", isError: true });
+    } finally {
+      setPwUpdating(false);
+    }
+  };
+
+  const formattedIdleTimer = `${String(Math.floor(idleSecondsLeft / 60)).padStart(2, "0")}:${String(
+    idleSecondsLeft % 60
+  ).padStart(2, "0")}`;
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaAssetInputRef = useRef<HTMLInputElement>(null);
   const mdImportInputRef = useRef<HTMLInputElement>(null);
@@ -1567,6 +1631,57 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
           </div>
         )}
 
+        {/* Command Center Overview Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-6">
+          <button
+            type="button"
+            onClick={() => setActiveTab("manage")}
+            className="text-left bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 rounded-xl p-3 transition-colors"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Published</div>
+            <div className="text-xl font-bold text-white mt-0.5 tabular-nums">{publishedCount}</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("manage")}
+            className="text-left bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 rounded-xl p-3 transition-colors"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Drafts</div>
+            <div className="text-xl font-bold text-amber-400 mt-0.5 tabular-nums">{draftCount}</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("comments")}
+            className="text-left bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 rounded-xl p-3 transition-colors"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Comments</div>
+            <div className="text-xl font-bold text-white mt-0.5 tabular-nums">{commentsList.length}</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("system")}
+            className="text-left bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 rounded-xl p-3 transition-colors"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Sites</div>
+            <div className={`text-sm font-bold mt-1.5 ${maintenanceMode || blogMaintenanceMode ? "text-amber-400" : "text-emerald-400"}`}>
+              {maintenanceMode || blogMaintenanceMode ? "Maintenance" : "All Live"}
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("security")}
+            className="col-span-2 sm:col-span-1 text-left bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 rounded-xl p-3 transition-colors"
+          >
+            <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Session</div>
+            <div className="flex items-center justify-between mt-1">
+              <span className={`text-xs font-bold ${totpEnrolled ? "text-emerald-400" : "text-amber-400"}`}>
+                {totpEnrolled ? "AAL2" : "AAL1"}
+              </span>
+              <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{formattedIdleTimer}</span>
+            </div>
+          </button>
+        </div>
+
         {/* ========================================================================= */}
         {/* TAB: WRITE POST (COMPOSER WITH GROUPS A & B SUPERPOWERS)                  */}
         {/* ========================================================================= */}
@@ -3021,7 +3136,41 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
               Enforce cryptographic two-factor authentication on administrative sessions.
             </p>
 
-            <div className="bg-zinc-900/60 border border-white/5 p-6 sm:p-8 rounded-2xl">
+            <div className="bg-zinc-900/60 border border-white/5 p-6 sm:p-8 rounded-2xl mb-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/5">
+                <div>
+                  <h2 className="text-sm font-bold text-white uppercase tracking-wider">Active Session</h2>
+                  <p className="text-xs text-zinc-400 mt-1 font-mono">{user?.email || "Authenticated Admin"}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSignOutAllDevices}
+                  className="px-4 py-2 bg-zinc-950 hover:bg-zinc-800 text-zinc-200 border border-white/10 rounded-lg text-xs font-semibold transition-colors"
+                >
+                  Sign Out All Devices
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-5 text-xs">
+                <div>
+                  <div className="text-zinc-500 font-mono uppercase text-[10px]">Assurance Level</div>
+                  <div className={`font-semibold mt-1 ${totpEnrolled ? "text-emerald-400" : "text-amber-400"}`}>
+                    {totpEnrolled ? "AAL2 (MFA Enforced)" : "AAL1 (Password Only)"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-zinc-500 font-mono uppercase text-[10px]">Idle Auto-Lock</div>
+                  <div className="font-mono text-white mt-1 tabular-nums">{formattedIdleTimer} remaining</div>
+                </div>
+                <div>
+                  <div className="text-zinc-500 font-mono uppercase text-[10px]">Last Sign-In</div>
+                  <div className="font-mono text-zinc-300 mt-1">
+                    {user?.last_sign_in_at ? new Date(user.last_sign_in_at).toLocaleString() : "Current session"}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-zinc-900/60 border border-white/5 p-6 sm:p-8 rounded-2xl mb-6">
               <div className="flex items-center gap-4 mb-6">
                 <div
                   className={`w-12 h-12 rounded-xl flex items-center justify-center ${
@@ -3141,6 +3290,49 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   )}
                 </div>
               )}
+            </div>
+
+            <div className="bg-zinc-900/60 border border-white/5 p-6 sm:p-8 rounded-2xl">
+              <h2 className="text-base font-bold text-white mb-1">Update Administrator Password</h2>
+              <p className="text-xs text-zinc-500 mb-5">Minimum 10 characters. Applied immediately across your account.</p>
+              <form onSubmit={handlePasswordChange} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="New password (min 10 chars)"
+                  autoComplete="new-password"
+                  className="bg-zinc-950 border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/40"
+                />
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Confirm new password"
+                  autoComplete="new-password"
+                  className="bg-zinc-950 border border-white/10 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/40"
+                />
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs">
+                    {pwFeedback ? (
+                      <span className={pwFeedback.isError ? "text-red-400" : "text-emerald-400"}>
+                        {pwFeedback.text}
+                      </span>
+                    ) : (
+                      <span className="text-zinc-500 font-mono">
+                        Strength: {newPassword.length >= 14 ? "Strong" : newPassword.length >= 10 ? "Good" : "Weak"}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={pwUpdating || !newPassword || !confirmPassword}
+                    className="px-5 py-2 bg-white hover:bg-zinc-200 text-black font-semibold rounded-lg text-xs transition-colors disabled:opacity-40"
+                  >
+                    {pwUpdating ? "Updating..." : "Update Password"}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}
