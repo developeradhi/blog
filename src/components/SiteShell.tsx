@@ -16,9 +16,13 @@ export default function SiteShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-50 backdrop-blur-2xl bg-zinc-950/80 border-b border-white/5">
         <nav className="max-w-5xl mx-auto w-full px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link href="/" className="font-bold tracking-tight text-white flex items-center gap-2.5 sm:gap-3 group text-sm sm:text-base">
-            <span className="w-6 h-6 rounded bg-white flex items-center justify-center text-black group-hover:scale-95 transition-transform flex-shrink-0">
-              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="3"><path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16m-7 6h7" /></svg>
-            </span>
+            <img
+              src="/logo.png"
+              alt="Adarsh B A logo"
+              width={28}
+              height={28}
+              className="w-7 h-7 rounded-md object-cover border border-white/10 group-hover:scale-95 transition-transform flex-shrink-0"
+            />
             <span>ADARSH <span className="text-zinc-500 font-normal">JOURNAL</span></span>
           </Link>
           <div className="flex items-center gap-3 sm:gap-6 text-xs font-semibold tracking-wider uppercase">
