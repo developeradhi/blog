@@ -39,6 +39,11 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://blog.adhi.is-a.dev",
   },
+  icons: {
+    icon: [{ url: "/logo.png", type: "image/png" }],
+    shortcut: "/logo.png",
+    apple: "/logo.png",
+  },
   openGraph: {
     title: "Adarsh B A | Engineering Journal",
     description:
@@ -132,7 +137,6 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${plusJakarta.variable} ${firaCode.variable} dark`}>
       <head>
-        <style id="maintenance-anti-flicker" dangerouslySetInnerHTML={{ __html: 'body > *:not(#blog-maintenance-overlay) { opacity: 0 !important; pointer-events: none; }' }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
