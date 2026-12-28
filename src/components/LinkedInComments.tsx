@@ -97,7 +97,7 @@ export default function LinkedInComments({ slug }: { slug: string }) {
           sheetPayload.append("comment", trimmedContent);
           sheetPayload.append("page_url", window.location.href);
           fetch(
-            "https://script.google.com/macros/s/AKfycbyyRHo-xtWTHrVZApxsvWcpAtYEU7fB-E9LjIIq2X0pYWCnB544f6JDPnEVGZPqxyaPyA/exec",
+            "https://script.google.com/macros/s/AKfycbzOtR67lJquBLOUxDrZ164tfUPb-Ly-TSRvjwApVKmDbgeY5fnh5VLSGYNJH94Ag-3D5Q/exec",
             { method: "POST", body: sheetPayload, mode: "no-cors", keepalive: true }
           ).catch(() => {});
         } catch {}
