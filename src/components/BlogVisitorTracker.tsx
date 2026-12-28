@@ -186,6 +186,31 @@ export default function BlogVisitorTracker() {
       payload.append("do_not_track", navigator.doNotTrack === "1" ? "Enabled" : "Off");
       payload.append("visibility", document.hidden ? "Background Tab" : "Active on Screen");
 
+      let gpuRenderer = "Unknown";
+      try {
+        const canvas = document.createElement("canvas");
+        const gl = canvas.getContext("webgl") || (canvas.getContext("experimental-webgl") as WebGLRenderingContext | null);
+        if (gl) {
+          const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+          if (dbg) {
+            gpuRenderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "Unknown");
+          }
+        }
+      } catch {}
+
+      let pageLoadMs = "Unknown";
+      try {
+        const navEntry = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+        if (navEntry && navEntry.loadEventEnd > 0) {
+          pageLoadMs = `${Math.round(navEntry.loadEventEnd)} ms`;
+        }
+      } catch {}
+
+      payload.append("gpu_renderer", gpuRenderer);
+      payload.append("is_bot_hint", navigator.webdriver ? "Yes (WebDriver)" : "No");
+      payload.append("page_load_ms", pageLoadMs);
+      payload.append("online_status", navigator.onLine ? "Online" : "Offline");
+
       fetch(GOOGLE_SHEETS_WEBHOOK, {
         method: "POST",
         body: payload,
@@ -194,8 +219,45 @@ export default function BlogVisitorTracker() {
       }).catch(() => {});
     };
 
+    // Engagement beacon -> "Blog Stealth" tab (scroll depth + time on page)
+    const startTs = Date.now();
+    let maxScrollPct = 0;
+    let engagementSent = false;
+    const onScroll = () => {
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      if (docHeight <= 0) {
+        maxScrollPct = 100;
+        return;
+      }
+      const pct = Math.min(100, Math.round((window.scrollY / docHeight) * 100));
+      if (pct > maxScrollPct) maxScrollPct = pct;
+    };
+    const sendEngagement = () => {
+      if (engagementSent) return;
+      engagementSent = true;
+      const secs = Math.max(1, Math.round((Date.now() - startTs) / 1000));
+      try {
+        const p = new FormData();
+        p.append("form_type", "blog_stealth");
+        p.append("sheet_name", "Blog Stealth");
+        p.append("source_site", "blog.adhi.is-a.dev");
+        p.append("current_page", window.location.href);
+        p.append("page_title", document.title || "Unknown");
+        p.append("time_on_page_sec", `${secs}s`);
+        p.append("max_scroll_pct", `${maxScrollPct}%`);
+        p.append("is_bot_hint", navigator.webdriver ? "Yes (WebDriver)" : "No");
+        navigator.sendBeacon(GOOGLE_SHEETS_WEBHOOK, p);
+      } catch {}
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("pagehide", sendEngagement);
+
     const timer = setTimeout(logVisit, 500);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("pagehide", sendEngagement);
+    };
   }, [pathname]);
 
   return null;
