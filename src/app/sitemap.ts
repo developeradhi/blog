@@ -5,12 +5,16 @@ import { getSortedPostsData } from '@/lib/posts';
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const posts = await getSortedPostsData();
   
-  const postUrls = posts.map((post) => ({
-    url: `https://blog.adhi.is-a.dev/${post.slug}`,
-    lastModified: new Date(post.date),
-    changeFrequency: 'weekly' as const,
-    priority: 0.8,
-  }));
+  const postUrls = posts.map((post) => {
+    const parsed = post.date ? new Date(post.date) : new Date();
+    const lastModified = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+    return {
+      url: `https://blog.adhi.is-a.dev/${post.slug}`,
+      lastModified,
+      changeFrequency: 'weekly' as const,
+      priority: 0.8,
+    };
+  });
 
   return [
     {
