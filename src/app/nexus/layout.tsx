@@ -37,14 +37,5 @@ export default function NexusLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <>
-      <head>
-        <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
-        <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
-        <meta name="bingbot" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
-      </head>
-      {children}
-    </>
-  );
+  return <>{children}</>;
 }
