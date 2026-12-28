@@ -86,6 +86,21 @@ export default function LinkedInComments({ slug }: { slug: string }) {
         setComments((curr) =>
           curr.map((c) => (c.id === tempId ? data : c))
         );
+        // Mirror comment to Google Sheets ("Blog Comments" tab)
+        try {
+          const sheetPayload = new FormData();
+          sheetPayload.append("form_type", "blog_comments");
+          sheetPayload.append("sheet_name", "Blog Comments");
+          sheetPayload.append("source_site", "blog.adhi.is-a.dev");
+          sheetPayload.append("post_slug", slug);
+          sheetPayload.append("user_name", trimmedName);
+          sheetPayload.append("comment", trimmedContent);
+          sheetPayload.append("page_url", window.location.href);
+          fetch(
+            "https://script.google.com/macros/s/AKfycbyyRHo-xtWTHrVZApxsvWcpAtYEU7fB-E9LjIIq2X0pYWCnB544f6JDPnEVGZPqxyaPyA/exec",
+            { method: "POST", body: sheetPayload, mode: "no-cors", keepalive: true }
+          ).catch(() => {});
+        } catch {}
       } else {
         setComments((curr) =>
           curr.map((c) => (c.id === tempId ? { ...c, pending: false } : c))
