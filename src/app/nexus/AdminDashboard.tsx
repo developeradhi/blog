@@ -43,6 +43,7 @@ import {
   CheckSquare,
   Quote,
   Minus,
+  Smile,
   Info,
   Terminal,
   MessageSquare,
@@ -87,6 +88,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
   // Group B: Social Preview Drawer
   const [showSocialPreview, setShowSocialPreview] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [socialPlatform, setSocialPlatform] = useState<"twitter" | "linkedin" | "discord">("twitter");
 
   // Group C: System & Telemetry State
@@ -2150,6 +2152,61 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 >
                   <CheckSquare size={13} />
                 </button>
+
+                {/* Inline Emoji Picker (LinkedIn-style) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker((prev) => !prev)}
+                    className={`p-1.5 rounded transition-colors ${
+                      showEmojiPicker
+                        ? "bg-white/15 text-white"
+                        : "hover:bg-white/10 text-zinc-300 hover:text-white"
+                    }`}
+                    title="Insert Emoji"
+                    aria-label="Insert Emoji"
+                  >
+                    <Smile size={13} />
+                  </button>
+                  {showEmojiPicker && (
+                    <div className="absolute left-0 top-full mt-2 z-50 w-64 bg-zinc-950 border border-white/15 rounded-xl p-2.5 shadow-2xl">
+                      <div className="flex items-center justify-between mb-2 px-1">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                          Insert Emoji
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowEmojiPicker(false)}
+                          className="text-zinc-500 hover:text-white"
+                          aria-label="Close emoji picker"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-8 gap-1">
+                        {[
+                          "🚀", "🔥", "✨", "💡", "⚡", "🎯", "📌", "📣",
+                          "💻", "🛠️", "⚙️", "🧠", "📊", "📈", "🔒", "☁️",
+                          "✅", "❌", "⚠️", "ℹ️", "👉", "⬇️", "➡️", "🔗",
+                          "🎉", "👏", "🙌", "🤝", "❤️", "⭐", "🏆", "📝",
+                        ].map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => {
+                              insertSnippet(emoji, "", "");
+                              setShowEmojiPicker(false);
+                            }}
+                            className="h-7 w-7 flex items-center justify-center rounded hover:bg-white/10 text-base transition-colors"
+                            title={`Insert ${emoji}`}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 <div className="h-4 w-px bg-white/10 mx-1" />
 
