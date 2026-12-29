@@ -67,6 +67,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
   // Editor State
   const [slug, setSlug] = useState("");
+  const [originalSlug, setOriginalSlug] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [excerpt, setExcerpt] = useState("");
   const [content, setContent] = useState("");
@@ -299,6 +300,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const handleDuplicatePost = (post: any) => {
     const baseSlug = `${post.slug}-copy`;
     setSlug(baseSlug);
+    setOriginalSlug(null);
     setTitle(`${post.title || "Untitled"} (Copy)`);
     setExcerpt(post.excerpt || "");
     setIsPublished(false);
@@ -1161,21 +1163,30 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         updated_at: nowIso,
       };
 
-      const { error } = await supabase
-        .from("blog_posts")
-        .upsert(payload, { onConflict: "slug" });
+      const isRenamingSlug = Boolean(originalSlug && originalSlug !== cleanSlug);
+      const { error } = isRenamingSlug
+        ? await supabase
+            .from("blog_posts")
+            .update(payload)
+            .eq("slug", originalSlug!)
+        : await supabase
+            .from("blog_posts")
+            .upsert(payload, { onConflict: "slug" });
 
       if (error) {
         setIsError(true);
         setMessage("Database error: " + error.message);
       } else {
+        setOriginalSlug(cleanSlug);
         setIsError(false);
         setMessage(
-          targetPublished
-            ? isFutureSchedule && parsedCustomDate
-              ? `Post scheduled for ${parsedCustomDate.toLocaleString()}. It will appear automatically at that time.`
-              : "Article successfully published! Visible on live journal."
-            : "Draft saved securely. (Hidden from public listings)"
+          isRenamingSlug
+            ? `Post updated and URL slug renamed from "${originalSlug}" to "${cleanSlug}".`
+            : targetPublished
+              ? isFutureSchedule && parsedCustomDate
+                ? `Post scheduled for ${parsedCustomDate.toLocaleString()}. It will appear automatically at that time.`
+                : "Article successfully published! Visible on live journal."
+              : "Draft saved securely. (Hidden from public listings)"
         );
         try { localStorage.removeItem("nexus_editor_autosave"); } catch {}
         setIsDirty(false);
@@ -1270,6 +1281,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
 
   const loadPostForEdit = (post: any) => {
     setSlug(post.slug);
+    setOriginalSlug(post.slug);
     setTitle(post.title || "");
     setExcerpt(post.excerpt || "");
     setIsPublished(post.published !== false);
@@ -1950,6 +1962,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                   onClick={() => {
                     if (isDirty && !confirm("Clear all editor fields and start a new post?")) return;
                     setSlug("");
+                    setOriginalSlug(null);
                     setTitle("");
                     setExcerpt("");
                     setContent("");
