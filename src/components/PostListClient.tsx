@@ -114,8 +114,20 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-        {posts && posts.length > 0 ? (
-          posts.map((post) => {
+        {(() => {
+          const now = Date.now();
+          const visiblePosts = (posts || []).filter(
+            (p) => !p.created_at || new Date(p.created_at).getTime() <= now
+          );
+          if (visiblePosts.length === 0) {
+            return (
+              <div className="col-span-full py-16 text-center border border-dashed border-white/10 rounded-2xl p-8">
+                <p className="text-slate-400 text-base font-medium">No published articles yet.</p>
+                <p className="text-slate-600 text-xs mt-1">Articles published via Nexus OS will automatically appear here in real time.</p>
+              </div>
+            );
+          }
+          return visiblePosts.map((post) => {
             const { tags } = extractTagsAndCleanContent(post.content || "");
             return (
               <Link key={post.slug} href={`/${post.slug}`} className="group block h-full">
@@ -164,13 +176,8 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
                 </article>
               </Link>
             );
-          })
-        ) : (
-          <div className="col-span-full py-16 text-center border border-dashed border-white/10 rounded-2xl p-8">
-            <p className="text-slate-400 text-base font-medium">No published articles yet.</p>
-            <p className="text-slate-600 text-xs mt-1">Articles published via Nexus OS will automatically appear here in real time.</p>
-          </div>
-        )}
+          });
+        })()}
       </div>
     </section>
   );
