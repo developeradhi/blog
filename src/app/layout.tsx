@@ -38,7 +38,11 @@ export const metadata: Metadata = {
   publisher: "Adarsh B A",
   alternates: {
     canonical: "https://blog.adhi.is-a.dev",
+    types: {
+      "application/rss+xml": "https://blog.adhi.is-a.dev/feed.xml",
+    },
   },
+  manifest: "/manifest.json",
   icons: {
     icon: [{ url: "/logo.png", type: "image/png" }],
     shortcut: "/logo.png",
