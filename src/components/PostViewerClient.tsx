@@ -21,7 +21,6 @@ export type PostViewerProps = {
 export default function PostViewerClient({
   initialTitle,
   initialDate,
-  initialContentHtml,
   initialRawContent,
   initialTags,
   slug,
@@ -135,10 +134,7 @@ export default function PostViewerClient({
           <MarkdownRenderer content={rawContent} />
         </div>
       ) : (
-        <div
-          className="prose prose-invert prose-emerald max-w-none prose-headings:font-bold prose-a:text-emerald-500 hover:prose-a:text-emerald-400 prose-pre:bg-neutral-900 prose-pre:border prose-pre:border-neutral-800 prose-pre:overflow-x-auto prose-pre:max-w-full break-words text-sm sm:text-base leading-relaxed"
-          dangerouslySetInnerHTML={{ __html: initialContentHtml || "" }}
-        />
+        <p className="text-sm text-neutral-500">Content unavailable.</p>
       )}
 
       <LinkedInComments slug={slug} />
