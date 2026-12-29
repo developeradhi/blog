@@ -1142,8 +1142,10 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
       }
 
       const parsedCustomDate = customPublishDate
-        ? new Date(`${customPublishDate}T12:00:00Z`)
+        ? new Date(customPublishDate)
         : null;
+      const isFutureSchedule =
+        Boolean(parsedCustomDate && !Number.isNaN(parsedCustomDate.getTime()) && parsedCustomDate.getTime() > Date.now());
       const effectiveCreatedAt =
         parsedCustomDate && !Number.isNaN(parsedCustomDate.getTime())
           ? parsedCustomDate.toISOString()
@@ -1170,7 +1172,9 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         setIsError(false);
         setMessage(
           targetPublished
-            ? "Article successfully published! Visible on live journal."
+            ? isFutureSchedule && parsedCustomDate
+              ? `Post scheduled for ${parsedCustomDate.toLocaleString()}. It will appear automatically at that time.`
+              : "Article successfully published! Visible on live journal."
             : "Draft saved securely. (Hidden from public listings)"
         );
         try { localStorage.removeItem("nexus_editor_autosave"); } catch {}
@@ -1894,10 +1898,10 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 mb-4 p-3.5 rounded-xl bg-zinc-900/50 border border-white/5">
               <div className="md:col-span-3 space-y-1">
                 <label className="text-[10px] font-mono font-semibold text-zinc-400 uppercase tracking-wider">
-                  Publish Date Override
+                  Publish / Schedule
                 </label>
                 <input
-                  type="date"
+                  type="datetime-local"
                   value={customPublishDate}
                   onChange={(e) => setCustomPublishDate(e.target.value)}
                   className="w-full bg-zinc-950 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-white/30"
@@ -2562,20 +2566,39 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                         {post.slug}
                       </td>
                       <td className="px-5 py-4">
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                            post.published !== false
-                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                              : "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              post.published !== false ? "bg-emerald-400" : "bg-amber-400"
-                            }`}
-                          />
-                          <span>{post.published !== false ? "Published" : "Draft"}</span>
-                        </span>
+                        {(() => {
+                          const isScheduled =
+                            post.published !== false &&
+                            Boolean(post.created_at) &&
+                            new Date(post.created_at).getTime() > Date.now();
+                          const badgeClass =
+                            post.published === false
+                              ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                              : isScheduled
+                                ? "bg-sky-500/10 text-sky-400 border-sky-500/20"
+                                : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20";
+                          const dotClass =
+                            post.published === false
+                              ? "bg-amber-400"
+                              : isScheduled
+                                ? "bg-sky-400"
+                                : "bg-emerald-400";
+                          const label =
+                            post.published === false
+                              ? "Draft"
+                              : isScheduled
+                                ? "Scheduled"
+                                : "Published";
+                          return (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${badgeClass}`}
+                              title={isScheduled ? `Goes live: ${new Date(post.created_at).toLocaleString()}` : undefined}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
+                              <span>{label}</span>
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-5 py-4 text-zinc-400 font-mono text-xs hidden lg:table-cell tabular-nums">
                         {(() => {
