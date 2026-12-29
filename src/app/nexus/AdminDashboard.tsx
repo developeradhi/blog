@@ -181,6 +181,29 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
     idleSecondsLeft % 60
   ).padStart(2, "0")}`;
 
+  // Per-post views & dwell time aggregated from __nexus_post_analytics__ rows
+  const formatDuration = (secs: number) => {
+    const safe = Math.max(0, Math.round(secs));
+    if (safe < 60) return `${safe}s`;
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
+    return `${m}m ${s}s`;
+  };
+  const postStatsMap = commentsList.reduce<Record<string, { views: number; totalSec: number; avgSec: number }>>(
+    (acc, row) => {
+      if (row.post_slug !== "__nexus_post_analytics__") return acc;
+      const targetSlug = row.user_name || "";
+      const sec = Math.max(0, parseInt(row.content || "0", 10) || 0);
+      if (!targetSlug) return acc;
+      const curr = acc[targetSlug] || { views: 0, totalSec: 0, avgSec: 0 };
+      const views = curr.views + 1;
+      const totalSec = curr.totalSec + sec;
+      acc[targetSlug] = { views, totalSec, avgSec: Math.round(totalSec / views) };
+      return acc;
+    },
+    {}
+  );
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaAssetInputRef = useRef<HTMLInputElement>(null);
   const mdImportInputRef = useRef<HTMLInputElement>(null);
@@ -2511,6 +2534,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                     <th className="px-5 py-3.5">Title</th>
                     <th className="px-5 py-3.5 hidden md:table-cell">Slug</th>
                     <th className="px-5 py-3.5">Status</th>
+                    <th className="px-5 py-3.5 hidden lg:table-cell">Views / Avg Time</th>
                     <th className="px-5 py-3.5 hidden sm:table-cell">Date</th>
                     <th className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
@@ -2552,6 +2576,17 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                           />
                           <span>{post.published !== false ? "Published" : "Draft"}</span>
                         </span>
+                      </td>
+                      <td className="px-5 py-4 text-zinc-400 font-mono text-xs hidden lg:table-cell tabular-nums">
+                        {(() => {
+                          const stat = postStatsMap[post.slug];
+                          if (!stat || stat.views === 0) return <span className="text-zinc-600">0 views</span>;
+                          return (
+                            <span title={`Total time: ${formatDuration(stat.totalSec)}`}>
+                              {stat.views} {stat.views === 1 ? "view" : "views"} &middot; {formatDuration(stat.avgSec)}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-5 py-4 text-zinc-500 text-xs hidden sm:table-cell">
                         {new Date(post.created_at).toLocaleDateString()}
@@ -2735,6 +2770,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                       );
                     })}
                   {commentsList.filter((c) => {
+                    if (c.post_slug === "__nexus_post_analytics__") return false;
                     const isNotice = c.post_slug === "__nexus_maintenance_notice__";
                     if (commentFilter === "notices") return isNotice;
                     if (commentFilter === "comments") return !isNotice;
