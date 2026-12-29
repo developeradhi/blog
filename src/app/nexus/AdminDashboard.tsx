@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 import MarkdownRenderer from "@/components/MarkdownRenderer";
+import { estimateReadingTime } from "@/lib/readingTime";
 import {
   PenLine,
   Files,
@@ -72,6 +73,8 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
   const [isPublished, setIsPublished] = useState(true);
   const [tags, setTags] = useState<string[]>(["Architecture", "Next.js"]);
   const [tagInput, setTagInput] = useState("");
+  const [customPublishDate, setCustomPublishDate] = useState("");
+  const [coverImageUrl, setCoverImageUrl] = useState("");
   const [editorMode, setEditorMode] = useState<"write" | "preview" | "split">("split");
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -1115,13 +1118,21 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
         }
       }
 
+      const parsedCustomDate = customPublishDate
+        ? new Date(`${customPublishDate}T12:00:00Z`)
+        : null;
+      const effectiveCreatedAt =
+        parsedCustomDate && !Number.isNaN(parsedCustomDate.getTime())
+          ? parsedCustomDate.toISOString()
+          : existing?.created_at || nowIso;
+
       const payload = {
         slug: cleanSlug,
         title: cleanTitle,
         excerpt: excerpt.trim() || cleanTitle,
         content: contentWithTags,
         published: targetPublished,
-        created_at: existing?.created_at || nowIso,
+        created_at: effectiveCreatedAt,
         updated_at: nowIso,
       };
 
@@ -1854,6 +1865,79 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 placeholder="A concise summary of this technical write-up for search cards and RSS feeds..."
                 className="w-full bg-zinc-900 border border-white/10 rounded-lg px-3.5 py-2 text-white text-sm focus:outline-none focus:border-white/30 resize-none"
               />
+            </div>
+
+            {/* Custom CMS Posting Options */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 mb-4 p-3.5 rounded-xl bg-zinc-900/50 border border-white/5">
+              <div className="md:col-span-3 space-y-1">
+                <label className="text-[10px] font-mono font-semibold text-zinc-400 uppercase tracking-wider">
+                  Publish Date Override
+                </label>
+                <input
+                  type="date"
+                  value={customPublishDate}
+                  onChange={(e) => setCustomPublishDate(e.target.value)}
+                  className="w-full bg-zinc-950 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-white/30"
+                />
+              </div>
+
+              <div className="md:col-span-6 space-y-1">
+                <label className="text-[10px] font-mono font-semibold text-zinc-400 uppercase tracking-wider">
+                  Cover Image URL
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={coverImageUrl}
+                    onChange={(e) => setCoverImageUrl(e.target.value)}
+                    placeholder="https://example.com/cover.png"
+                    className="flex-1 bg-zinc-950 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const trimmed = coverImageUrl.trim();
+                      if (!trimmed || !/^https?:\/\//i.test(trimmed)) return;
+                      const alt = title.trim() || "Cover image";
+                      setContent((prev) => `![${alt}](${trimmed})\n\n${prev}`);
+                      setCoverImageUrl("");
+                      setIsError(false);
+                      setMessage("Cover image inserted at top of post.");
+                      setTimeout(() => setMessage(""), 2500);
+                    }}
+                    disabled={!coverImageUrl.trim()}
+                    className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-white/10 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-40 whitespace-nowrap"
+                  >
+                    Insert Cover
+                  </button>
+                </div>
+              </div>
+
+              <div className="md:col-span-3 flex items-end justify-between gap-2">
+                <div className="text-[11px] font-mono text-zinc-400 leading-tight">
+                  <div>{estimateReadingTime(content).words} words</div>
+                  <div className="text-zinc-500">{estimateReadingTime(content).label}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isDirty && !confirm("Clear all editor fields and start a new post?")) return;
+                    setSlug("");
+                    setTitle("");
+                    setExcerpt("");
+                    setContent("");
+                    setCustomPublishDate("");
+                    setCoverImageUrl("");
+                    setTags(["Engineering"]);
+                    setIsPublished(true);
+                    setIsDirty(false);
+                    try { localStorage.removeItem("nexus_editor_autosave"); } catch {}
+                  }}
+                  className="px-2.5 py-1.5 bg-zinc-950 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-white/10 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap"
+                >
+                  New Post
+                </button>
+              </div>
             </div>
 
             {/* Group 1: Recoverable Autosaved Draft Banner */}
