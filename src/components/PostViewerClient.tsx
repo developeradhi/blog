@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import LinkedInComments from "@/components/LinkedInComments";
 import MarkdownRenderer from "@/components/MarkdownRenderer";
 import { extractTagsAndCleanContent } from "@/lib/tags";
+import { estimateReadingTime } from "@/lib/readingTime";
 
 export type PostViewerProps = {
   initialTitle: string;
@@ -40,6 +41,7 @@ export default function PostViewerClient({
           .from("blog_posts")
           .select("*")
           .eq("slug", slug)
+          .neq("published", false)
           .single();
 
         if (!error && data) {
@@ -71,6 +73,7 @@ export default function PostViewerClient({
         (payload) => {
           if (payload.new) {
             const updated = payload.new as any;
+            if (updated.published === false) return;
             setTitle(updated.title);
             if (updated.content) {
               const parsed = extractTagsAndCleanContent(updated.content);
@@ -107,6 +110,8 @@ export default function PostViewerClient({
               year: "numeric",
             })}
           </time>
+          <span>&bull;</span>
+          <span>{estimateReadingTime(rawContent).label}</span>
           {tags.length > 0 && (
             <>
               <span>&bull;</span>
