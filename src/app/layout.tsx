@@ -42,7 +42,6 @@ export const metadata: Metadata = {
       "application/rss+xml": "https://blog.adhi.is-a.dev/feed.xml",
     },
   },
-  manifest: "/manifest.json",
   icons: {
     icon: [{ url: "/logo.png", type: "image/png" }],
     shortcut: "/logo.png",
