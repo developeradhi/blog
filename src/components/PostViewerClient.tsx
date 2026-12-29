@@ -89,6 +89,51 @@ export default function PostViewerClient({
     };
   }, [slug]);
 
+  // Track per-post visit count & dwell time (seconds) for Nexus OS dashboard
+  useEffect(() => {
+    if (typeof window === "undefined" || !slug) return;
+    if (window.location.pathname.startsWith("/nexus")) return;
+
+    const startTs = Date.now();
+    let recorded = false;
+
+    const sendViewDuration = () => {
+      if (recorded) return;
+      const elapsedSec = Math.round((Date.now() - startTs) / 1000);
+      if (elapsedSec < 1) return;
+      recorded = true;
+
+      void supabase
+        .from("blog_comments")
+        .insert([
+          {
+            post_slug: "__nexus_post_analytics__",
+            user_name: slug,
+            content: String(elapsedSec),
+          },
+        ])
+        .then(
+          () => {},
+          () => {}
+        );
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        sendViewDuration();
+      }
+    };
+
+    window.addEventListener("pagehide", sendViewDuration);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.removeEventListener("pagehide", sendViewDuration);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      sendViewDuration();
+    };
+  }, [slug]);
+
   return (
     <article className="flex flex-col gap-8 max-w-3xl mx-auto w-full">
       <header className="flex flex-col gap-4 border-b border-neutral-800 pb-8 pt-8">
