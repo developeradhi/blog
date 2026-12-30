@@ -1754,7 +1754,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                 <button
                   type="button"
                   onClick={() => setIsPublished(!isPublished)}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all ${
+                  className={`ui-toggle-squash flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-all ${
                     isPublished
                       ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
                       : "bg-amber-500/15 border-amber-500/30 text-amber-400 hover:bg-amber-500/20"
@@ -2293,7 +2293,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                     <Smile size={13} />
                   </button>
                   {showEmojiPicker && (
-                    <div className="absolute left-0 top-full mt-2 z-50 w-64 bg-zinc-950 border border-white/15 rounded-xl p-2.5 shadow-2xl">
+                    <div className="ui-menu-origin absolute left-0 top-full mt-2 z-50 w-64 bg-zinc-950 border border-white/15 rounded-xl p-2.5 shadow-2xl">
                       <div className="flex items-center justify-between mb-2 px-1">
                         <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
                           Insert Emoji
@@ -2538,7 +2538,7 @@ export default function AdminDashboard({ user, onLogout }: { user: any; onLogout
                     placeholder="Search articles..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-zinc-900 border border-white/10 rounded-lg pl-9 pr-3.5 py-2 text-sm text-white focus:outline-none focus:border-white/30"
+                    className="ui-search-expand w-full bg-zinc-900 border border-white/10 rounded-lg pl-9 pr-3.5 py-2 text-sm text-white focus:outline-none focus:border-white/30"
                   />
                 </div>
               </div>
