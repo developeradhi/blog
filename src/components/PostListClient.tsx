@@ -130,8 +130,8 @@ export default function PostListClient({ initialPosts }: { initialPosts: BlogPos
           return visiblePosts.map((post) => {
             const { tags } = extractTagsAndCleanContent(post.content || "");
             return (
-              <Link key={post.slug} href={`/${post.slug}`} className="group block h-full">
-                <article className="glass-panel rounded-2xl sm:rounded-3xl p-5 sm:p-8 h-full transition-all duration-300 hover:bg-white/[0.02] hover:-translate-y-1 flex flex-col justify-between">
+              <Link key={post.slug} href={`/${post.slug}`} className="group block h-full fade-in">
+                <article className="glass-panel rounded-2xl sm:rounded-3xl p-5 sm:p-8 h-full transition-all duration-300 hover:bg-white/[0.02] hover:-translate-y-1 flex flex-col justify-between ui-btn-press">
                   <div>
                     <div className="flex items-center gap-3 text-xs font-medium text-slate-500 mb-3 sm:mb-4 font-mono">
                       <time dateTime={post.created_at}>
