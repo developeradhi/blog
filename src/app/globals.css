@@ -82,3 +82,82 @@ body {
 .fade-in {
   animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+/* ==========================================================================
+   ACCESSIBLE UI MICRO-INTERACTIONS (monochrome, reduced-motion aware)
+   ========================================================================== */
+
+/* 1. Search expand */
+.ui-search-expand {
+  transition: width 220ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 180ms ease,
+              background-color 180ms ease;
+}
+.ui-search-expand:focus {
+  border-color: rgba(255, 255, 255, 0.32);
+}
+
+/* 2. Skeleton handoff */
+@keyframes uiSkeletonPulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.ui-skeleton {
+  background: linear-gradient(90deg, rgba(255,255,255,0.03) 25%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.03) 75%);
+  background-size: 200% 100%;
+  animation: uiSkeletonPulse 1.4s ease-in-out infinite;
+}
+
+/* 3. Tab pill glide */
+.ui-tab-pill {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 180ms ease,
+              color 180ms ease,
+              border-color 180ms ease;
+}
+
+/* 4. Toggle squash */
+.ui-toggle-squash {
+  transition: transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1),
+              background-color 160ms ease,
+              border-color 160ms ease;
+}
+.ui-toggle-squash:active {
+  transform: scale(0.94);
+}
+
+/* 5. Origin-aware menu popover */
+@keyframes uiMenuOrigin {
+  from { opacity: 0; transform: scale(0.94) translateY(-4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.ui-menu-origin {
+  transform-origin: top left;
+  animation: uiMenuOrigin 160ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 6. Tactile button press / progress */
+.ui-btn-press {
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+              background-color 160ms ease,
+              border-color 160ms ease,
+              opacity 160ms ease;
+}
+.ui-btn-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Respect user motion preferences globally */
+@media (prefers-reduced-motion: reduce) {
+  .fade-in,
+  .ui-skeleton,
+  .ui-menu-origin {
+    animation: none !important;
+  }
+  .ui-search-expand,
+  .ui-tab-pill,
+  .ui-toggle-squash,
+  .ui-btn-press {
+    transition: none !important;
+  }
+}
